@@ -4,7 +4,7 @@ use crate::app::state::LoadKind;
 use crate::background::messages::{AddressTarget, BgEvent, FileOpRequest};
 use crate::config::settings::SidePaneMode;
 use crate::error::MicaResult;
-use crate::filesystem::metadata::{FileEntry, SortColumn, SortConfig, ViewMode};
+use crate::filesystem::metadata::{FileEntry, SortConfig, ViewMode};
 use crate::filesystem::navigation::{address_text, parent_directory};
 use crate::filesystem::places;
 use crate::windows::clipboard::{
@@ -493,13 +493,16 @@ impl MicaExplorerApp {
     }
 
     fn set_sort(&mut self, sort: SortConfig) {
-        if SortColumn::ALL.contains(&sort.column) {
-            self.settings.default_sort = sort;
-        }
         let tab = self.tab();
         tab.sort = sort;
         tab.sort_entries();
         tab.scroll_to_focus = true;
+        // Search results are a list of their own, not the folder.
+        if tab.search_query.is_none() {
+            let folder = tab.path.clone();
+            self.adopt_saved_sorts();
+            self.settings.remember_sort(&folder, sort);
+        }
     }
 
     // ---- Files ---------------------------------------------------------------------------

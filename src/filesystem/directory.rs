@@ -90,11 +90,23 @@ fn network_children(path: &Path) -> MicaResult<Vec<FileEntry>> {
         .collect())
 }
 
+/// How a folder is sorted until the user changes it. Like in Explorer, Downloads and everything
+/// inside it starts with the newest, and all other folders are sorted by name.
+pub fn default_sort(folder: &Path, downloads: Option<&Path>) -> SortConfig {
+    let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+    if downloads.is_some_and(|downloads| lower(folder).starts_with(lower(downloads))) {
+        SortConfig {
+            column: SortColumn::DateCreated,
+            ascending: false,
+        }
+    } else {
+        SortConfig::default()
+    }
+}
+
 pub fn sort_entries(entries: &mut [FileEntry], sort: SortConfig) {
     let by_name = |a: &FileEntry, b: &FileEntry| format::compare_names(&a.name_wide, &b.name_wide);
     entries.sort_by(|a, b| {
-        // Descending order puts folders last when sorting by name, like Explorer does.
-        let folders_first = b.is_dir.cmp(&a.is_dir);
         let order = match sort.column {
             SortColumn::Name => by_name(a, b),
             SortColumn::DateModified => a.modified.cmp(&b.modified),
@@ -110,17 +122,27 @@ pub fn sort_entries(entries: &mut [FileEntry], sort: SortConfig) {
                 deleted(a).cmp(&deleted(b))
             }
         };
-        let (folders_first, order) = if sort.ascending {
-            (folders_first, order)
-        } else if sort.column == SortColumn::Name {
-            (folders_first.reverse(), order.reverse())
+        let order = if sort.ascending {
+            order
         } else {
-            (folders_first, order.reverse())
+            order.reverse()
+        };
+        let folders_first = b.is_dir.cmp(&a.is_dir);
+        let folders = match sort.column {
+            // The newest item comes first, whatever it is.
+            SortColumn::DateModified | SortColumn::DateCreated | SortColumn::DateDeleted => {
+                Ordering::Equal
+            }
+            SortColumn::Type => folders_first,
+            // Explorer does not separate deleted folders from deleted files.
+            _ if a.recycled.is_some() => Ordering::Equal,
+            _ if sort.ascending => folders_first,
+            _ => folders_first.reverse(),
         };
         let ties = || match sort.column {
             SortColumn::Name => Ordering::Equal,
             _ => by_name(a, b),
         };
-        folders_first.then(order).then_with(ties)
+        folders.then(order).then_with(ties)
     });
 }

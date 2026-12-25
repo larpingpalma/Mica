@@ -4,10 +4,9 @@ use crate::app::state::{LoadKind, TabState};
 use crate::background::images::ImageCache;
 use crate::background::messages::{AddressTarget, BgEvent, FileOpRequest, History, Places, TabId};
 use crate::background::workers::BackgroundWorkers;
-use crate::config::persistence::{LoadedSettings, save_settings};
+use crate::config::persistence::{LoadedSettings, save_settings, saved_folder_sorts};
 use crate::config::settings::{AppSettings, SidePaneMode};
 use crate::error::MicaError;
-use crate::filesystem::metadata::SortColumn;
 use crate::filesystem::navigation::nearest_existing;
 use crate::filesystem::places;
 use crate::filesystem::watcher::DirectoryWatcher;
@@ -167,12 +166,9 @@ impl MicaExplorerApp {
     pub(super) fn add_tab(&mut self, path: PathBuf) -> usize {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        self.tabs.push(TabState::new(
-            id,
-            path,
-            self.settings.default_sort,
-            self.settings.default_view_mode,
-        ));
+        let sort = self.settings.sort_in(&path);
+        let view_mode = self.settings.default_view_mode;
+        self.tabs.push(TabState::new(id, path, sort, view_mode));
         self.tabs.len() - 1
     }
 
@@ -187,8 +183,9 @@ impl MicaExplorerApp {
     /// Start loading what a tab should show.
     pub(super) fn load(&mut self, index: usize, kind: LoadKind) {
         let tab = &mut self.tabs[index];
-        if !SortColumn::all_in(&tab.path).contains(&tab.sort.column) {
-            tab.sort = self.settings.default_sort;
+        // Search results keep the order they are in while the query changes.
+        if kind == LoadKind::Fresh && tab.search_query.is_none() {
+            tab.sort = self.settings.sort_in(&tab.path);
         }
         let (generation, cancel) = tab.begin_loading(kind);
         let show_hidden = self.settings.show_hidden;
@@ -554,7 +551,18 @@ impl MicaExplorerApp {
         }
     }
 
+    /// Take over what other windows remembered, so that they do not undo each other's changes.
+    pub(super) fn adopt_saved_sorts(&mut self) {
+        if self.settings.folder_sorts == self.saved_settings.folder_sorts
+            && let Some(sorts) = saved_folder_sorts()
+        {
+            self.saved_settings.folder_sorts.clone_from(&sorts);
+            self.settings.folder_sorts = sorts;
+        }
+    }
+
     fn save(&mut self) {
+        self.adopt_saved_sorts();
         self.remember_placement();
         self.saved_settings = self.settings.clone();
         self.save_at = None;

@@ -3,7 +3,7 @@ use crate::app::keyboard::restore_text_clipboard;
 use crate::app::state::{LoadKind, TabState};
 use crate::config::persistence::{load_settings_from, save_settings_to};
 use crate::config::settings::AppSettings;
-use crate::filesystem::directory::{read_directory, sort_entries};
+use crate::filesystem::directory::{default_sort, read_directory, sort_entries};
 use crate::filesystem::metadata::{FileEntry, SortColumn, SortConfig, ViewMode, build_file_entry};
 use crate::filesystem::navigation::{
     autocomplete_path, build_breadcrumbs, folder_display_name, nearest_existing, parent_directory,
@@ -20,7 +20,7 @@ use crate::windows::recycle_bin;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A folder that is removed at the end of the test, even if the test fails.
 struct TempDir(PathBuf);
@@ -151,18 +151,69 @@ fn folders_come_first_and_directions_reverse() {
     dir.file("a2.txt", "22");
     dir.folder("z");
     let mut entries = read_directory(&dir.0, true).expect("read");
-    let mut sort = SortConfig {
-        column: SortColumn::Name,
-        ascending: true,
+    let day = |days: u64| Some(UNIX_EPOCH + Duration::from_secs(days * 86_400));
+    for entry in &mut entries {
+        let (modified, created) = match entry.name.as_str() {
+            "z" => (2, 3),
+            "a2.txt" => (3, 1),
+            _ => (1, 2),
+        };
+        entry.modified = day(modified);
+        entry.created = day(created);
+    }
+    for (column, ascending, expected) in [
+        // Folders lead, and end up at the bottom when the order is reversed.
+        (SortColumn::Name, true, ["z", "a2.txt", "a10.txt"]),
+        (SortColumn::Name, false, ["a10.txt", "a2.txt", "z"]),
+        (SortColumn::Size, true, ["z", "a10.txt", "a2.txt"]),
+        (SortColumn::Size, false, ["a2.txt", "a10.txt", "z"]),
+        (SortColumn::Type, true, ["z", "a2.txt", "a10.txt"]),
+        (SortColumn::Type, false, ["z", "a2.txt", "a10.txt"]),
+        // Only the date counts.
+        (SortColumn::DateModified, true, ["a10.txt", "z", "a2.txt"]),
+        (SortColumn::DateModified, false, ["a2.txt", "z", "a10.txt"]),
+        (SortColumn::DateCreated, true, ["a2.txt", "a10.txt", "z"]),
+        (SortColumn::DateCreated, false, ["z", "a10.txt", "a2.txt"]),
+    ] {
+        sort_entries(&mut entries, SortConfig { column, ascending });
+        assert_eq!(names(&entries), expected, "{column:?} {ascending}");
+    }
+}
+
+#[test]
+fn downloads_start_with_the_newest_and_folders_keep_their_order() {
+    let newest = SortConfig {
+        column: SortColumn::DateCreated,
+        ascending: false,
     };
-    sort_entries(&mut entries, sort);
-    assert_eq!(names(&entries), ["z", "a2.txt", "a10.txt"]);
-    sort = SortConfig {
-        column: SortColumn::Size,
-        ascending: true,
-    };
-    sort_entries(&mut entries, sort);
-    assert_eq!(names(&entries), ["z", "a10.txt", "a2.txt"]);
+    let by_name = SortConfig::default();
+    let downloads = Path::new(r"D:\Me\Downloads");
+    let sort = |folder: &str| default_sort(Path::new(folder), Some(downloads));
+    assert_eq!(sort(r"D:\Me\Downloads"), newest);
+    assert_eq!(sort(r"d:\me\downloads\Unpacked\Deep"), newest);
+    assert_eq!(sort(r"D:\Me\Downloads 2"), by_name);
+    assert_eq!(sort(r"D:\Me"), by_name);
+    assert_eq!(default_sort(downloads, None), by_name);
+
+    let mut settings = AppSettings::default();
+    let real = crate::windows::shell::downloads().expect("Downloads");
+    assert_eq!(settings.sort_in(&real), newest);
+    let folder = Path::new(r"C:\Some\Folder");
+    settings.remember_sort(folder, newest);
+    settings.remember_sort(&real, by_name);
+    assert_eq!(settings.sort_in(Path::new(r"c:\some\folder")), newest);
+    assert_eq!(settings.sort_in(Path::new(r"C:\Some")), by_name);
+    assert_eq!(settings.sort_in(&real), by_name);
+
+    let dir = TempDir::new("sorts");
+    let file = dir.0.join("settings.json");
+    save_settings_to(&settings, &file).expect("save");
+    assert_eq!(load_settings_from(&file).settings, settings);
+
+    // Nothing is kept for a folder that is back to normal.
+    settings.remember_sort(folder, by_name);
+    settings.remember_sort(&real, newest);
+    assert!(settings.folder_sorts.is_empty());
 }
 
 #[test]
@@ -450,10 +501,10 @@ fn recycle_bin_lists_restores_and_deletes_for_good() {
 
     let mut entries = deleted_from(&dir);
     sort_entries(&mut entries, SortConfig::default());
-    assert_eq!(names(&entries), ["Photos", "junk.txt", "report.txt"]);
-    assert!(entries[0].is_dir);
+    assert_eq!(names(&entries), ["junk.txt", "Photos", "report.txt"]);
+    assert!(entries[1].is_dir);
     assert_eq!(
-        entries[0].size, 5,
+        entries[1].size, 5,
         "the size of a folder is what it contains"
     );
     assert_eq!(entries[2].extension, "txt");

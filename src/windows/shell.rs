@@ -16,9 +16,10 @@ use windows::Win32::System::Registry::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER};
 use windows::Win32::UI::Shell::{
     ASSOC_FILTER_RECOMMENDED, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads,
     FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Templates, FOLDERID_Videos, IAssocHandler,
-    IShellItem2, KF_FLAG_DEFAULT, OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO,
-    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHAssocEnumHandlers, SHELLEXECUTEINFOW,
-    SHGetKnownFolderPath, SHOpenWithDialog, SIGDN_NORMALDISPLAY, ShellExecuteExW,
+    IShellItem2, KF_FLAG_DEFAULT, KF_FLAG_DONT_VERIFY, KNOWN_FOLDER_FLAG, OAIF_ALLOW_REGISTRATION,
+    OAIF_EXEC, OPENASINFO, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHAssocEnumHandlers,
+    SHELLEXECUTEINFOW, SHGetKnownFolderPath, SHOpenWithDialog, SIGDN_NORMALDISPLAY,
+    ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{GUID, Interface, PCWSTR};
@@ -29,9 +30,14 @@ pub struct KnownFolder {
     pub path: PathBuf,
 }
 
-fn known_folder(id: &GUID) -> Option<PathBuf> {
-    let path = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()? };
+fn known_folder(id: &GUID, flags: KNOWN_FOLDER_FLAG) -> Option<PathBuf> {
+    let path = unsafe { SHGetKnownFolderPath(id, flags, None).ok()? };
     Some(PathBuf::from(take_pwstr(path)))
+}
+
+/// Where Downloads is, without checking the disk, which could be slow or asleep.
+pub fn downloads() -> Option<PathBuf> {
+    known_folder(&FOLDERID_Downloads, KF_FLAG_DONT_VERIFY)
 }
 
 /// Desktop, Downloads and the libraries, with the names the user sees in their language.
@@ -46,7 +52,7 @@ pub fn get_known_folders() -> Vec<KnownFolder> {
     ]
     .into_iter()
     .filter_map(|id| {
-        let path = known_folder(id)?;
+        let path = known_folder(id, KF_FLAG_DEFAULT)?;
         let name = shell_item(&path)
             .ok()
             .and_then(|item| super::com::item_name(&item, SIGDN_NORMALDISPLAY))
@@ -356,7 +362,7 @@ fn new_item_type(extension: &str) -> Option<NewItemType> {
             let name = expand_environment(&name);
             let candidates = [
                 Some(PathBuf::from(&name)),
-                known_folder(&FOLDERID_Templates).map(|d| d.join(&name)),
+                known_folder(&FOLDERID_Templates, KF_FLAG_DEFAULT).map(|d| d.join(&name)),
                 std::env::var_os("WINDIR").map(|d| Path::new(&d).join("ShellNew").join(&name)),
             ];
             return candidates

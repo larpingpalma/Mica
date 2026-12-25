@@ -1,4 +1,4 @@
-use crate::config::settings::AppSettings;
+use crate::config::settings::{AppSettings, FolderSort};
 use crate::error::MicaResult;
 use std::path::{Path, PathBuf};
 
@@ -16,6 +16,13 @@ pub struct LoadedSettings {
 
 pub fn load_settings() -> LoadedSettings {
     settings_path().map_or_else(LoadedSettings::default, |path| load_settings_from(&path))
+}
+
+/// The sort orders in the settings file, which another Mica window may have changed.
+pub fn saved_folder_sorts() -> Option<Vec<FolderSort>> {
+    let contents = std::fs::read_to_string(settings_path()?).ok()?;
+    let settings: AppSettings = serde_json::from_str(&contents).ok()?;
+    Some(settings.folder_sorts)
 }
 
 /// Load settings. A file that cannot be read is kept as `settings.json.bak`, so nothing is

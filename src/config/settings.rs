@@ -1,9 +1,15 @@
+use crate::filesystem::directory::default_sort;
 use crate::filesystem::metadata::{SortColumn, SortConfig, ViewMode};
 use crate::theme::ThemeMode;
 use crate::theme::metrics::{DEFAULT_PREVIEW_WIDTH, DEFAULT_SIDEBAR_WIDTH};
+use crate::windows::com::same_path;
 use crate::windows::dwm::BackdropMode;
+use crate::windows::shell;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// How many folders keep a sort order of their own.
+const MAX_FOLDER_SORTS: usize = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum SidePaneMode {
@@ -108,6 +114,13 @@ impl ColumnVisibility {
     }
 }
 
+/// A folder that is not sorted the way it would be by default.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderSort {
+    pub folder: String,
+    pub sort: SortConfig,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -122,7 +135,8 @@ pub struct AppSettings {
     pub preview_width: f32,
     pub side_pane_mode: SidePaneMode,
     pub default_view_mode: ViewMode,
-    pub default_sort: SortConfig,
+    /// The most recently changed folder is last.
+    pub folder_sorts: Vec<FolderSort>,
     pub show_hidden: bool,
     pub show_extensions: bool,
     pub compact_view: bool,
@@ -146,13 +160,44 @@ impl Default for AppSettings {
             preview_width: DEFAULT_PREVIEW_WIDTH,
             side_pane_mode: SidePaneMode::None,
             default_view_mode: ViewMode::Details,
-            default_sort: SortConfig::default(),
+            folder_sorts: Vec::new(),
             show_hidden: false,
             show_extensions: true,
             compact_view: false,
             column_widths: ColumnWidths::default(),
             column_visibility: ColumnVisibility::default(),
             pinned_folders: Vec::new(),
+        }
+    }
+}
+
+impl AppSettings {
+    /// How to sort a folder: the way the user left it, or else like Explorer does.
+    pub fn sort_in(&self, folder: &Path) -> SortConfig {
+        self.folder_sorts
+            .iter()
+            .find(|s| same_path(Path::new(&s.folder), folder))
+            .map_or_else(
+                || default_sort(folder, shell::downloads().as_deref()),
+                |s| s.sort,
+            )
+    }
+
+    pub fn remember_sort(&mut self, folder: &Path, sort: SortConfig) {
+        self.folder_sorts
+            .retain(|s| !same_path(Path::new(&s.folder), folder));
+        if sort == self.sort_in(folder) {
+            return;
+        }
+        // A name that is not valid Unicode cannot be written to the settings file.
+        if let Some(folder) = folder.to_str() {
+            self.folder_sorts.push(FolderSort {
+                folder: folder.to_owned(),
+                sort,
+            });
+        }
+        if self.folder_sorts.len() > MAX_FOLDER_SORTS {
+            self.folder_sorts.remove(0);
         }
     }
 }
