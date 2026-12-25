@@ -16,7 +16,7 @@ Mica looks and behaves like the Windows 11 File Explorer: the same tabs, command
 shortcuts and menus, on a window made of real Windows acrylic. The interface is drawn with
 [egui](https://github.com/emilk/egui) through its own Direct3D 11 painter, while icons,
 thumbnails, copying, the Recycle Bin and Quick access come straight from Windows. Everything
-fits in one executable (~8.8 MB) with no Electron and no WebView.
+fits in one executable (~9 MB) with no Electron and no WebView.
 
 > **Built with AI assistance.** This project was "vibecoded": designed, implemented and
 > iterated through conversations with AI. It is a real, tested Windows app, but it is also an
@@ -31,6 +31,8 @@ fits in one executable (~8.8 MB) with no Electron and no WebView.
   hold files over a tab to open it. Every tab keeps its own history.
 - **Eight layouts.** Extra large, large, medium and small icons, List, Details, Tiles and
   Content, with thumbnails. Details has columns you can resize, hide and sort by.
+- **Sorted the way you left it.** Every folder remembers its own order. Downloads starts with
+  the newest, everything else with the name.
 - **The same copy engine as Explorer.** Copy, move, rename and delete go through
   `IFileOperation`, so you get Windows' own progress window, conflict dialogs and administrator
   prompts — plus undo and redo.
@@ -58,17 +60,25 @@ fits in one executable (~8.8 MB) with no Electron and no WebView.
 | Sidebar | Home, OneDrive and other cloud folders, Quick access (shared with File Explorer), This PC, Network and Recycle Bin, with folders that unfold |
 | Home | Quick access as tiles and recently used files |
 | This PC | Drives with their free space |
-| File list | Any of the eight layouts, sorted and named the way Explorer does it |
+| File list | Any of the eight layouts, with the same names, types and sizes as in Explorer |
 | Side pane | Details of the selection, or a preview of the file |
 | Status bar | Number of items, the selection and its size, and two layout buttons |
 
 ## Requirements
 
-- **Windows 11.** Version 22H2 or newer for the glass materials
+- **Windows 11 (64-bit).** Version 22H2 or newer for the glass materials
 - For building from source: **Rust 1.96 or newer** (edition 2024 — `cargo` + `rustc`) and the
   **Visual Studio C++ Build Tools**
 
 ## Install
+
+Download **`mica.exe`** from the
+[Releases](https://github.com/larpingpalma/Mica/releases/latest) page and run it. That one file
+is the whole program: there is no installer and nothing else to download. Keep it wherever you
+like and pin it to Start or the taskbar.
+
+The file is not signed, so Windows SmartScreen may warn you on the first start. Choose
+**More info → Run anyway** to open it, or build Mica yourself:
 
 ```bash
 git clone https://github.com/larpingpalma/Mica.git
@@ -76,8 +86,7 @@ cd Mica
 cargo build --release
 ```
 
-The release binary is written to `target\release\mica.exe`. It needs no installation: put it
-wherever you like and pin it to the taskbar.
+The release binary is written to `target\release\mica.exe`.
 
 ## Usage
 
@@ -137,7 +146,8 @@ files through Windows, including the Recycle Bin. Only files made by the tests a
 ```text
 .
 ├── Cargo.toml                  Dependencies and metadata
-├── build.rs                    Windows icon resource embedding
+├── build.rs                    Icon and name of the program, as Windows shows them
+├── .cargo/config.toml          Builds the C runtime into the program
 ├── LICENSE                     GNU General Public License v3.0
 ├── assets/                     Mica's icon (.ico and .png)
 └── src/
