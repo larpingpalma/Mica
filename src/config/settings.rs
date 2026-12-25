@@ -21,6 +21,8 @@ pub struct ColumnWidths {
     pub file_type: f32,
     pub size: f32,
     pub date_created: f32,
+    pub original_location: f32,
+    pub date_deleted: f32,
 }
 
 impl Default for ColumnWidths {
@@ -31,6 +33,8 @@ impl Default for ColumnWidths {
             file_type: 120.0,
             size: 80.0,
             date_created: 144.0,
+            original_location: 260.0,
+            date_deleted: 144.0,
         }
     }
 }
@@ -43,6 +47,8 @@ impl ColumnWidths {
             SortColumn::Type => self.file_type,
             SortColumn::Size => self.size,
             SortColumn::DateCreated => self.date_created,
+            SortColumn::OriginalLocation => self.original_location,
+            SortColumn::DateDeleted => self.date_deleted,
         }
     }
 
@@ -54,6 +60,8 @@ impl ColumnWidths {
             SortColumn::Type => self.file_type = width,
             SortColumn::Size => self.size = width,
             SortColumn::DateCreated => self.date_created = width,
+            SortColumn::OriginalLocation => self.original_location = width,
+            SortColumn::DateDeleted => self.date_deleted = width,
         }
     }
 }
@@ -81,7 +89,7 @@ impl Default for ColumnVisibility {
 impl ColumnVisibility {
     pub fn is_visible(&self, column: SortColumn) -> bool {
         match column {
-            SortColumn::Name => true,
+            SortColumn::Name | SortColumn::OriginalLocation | SortColumn::DateDeleted => true,
             SortColumn::DateModified => self.date_modified,
             SortColumn::Type => self.file_type,
             SortColumn::Size => self.size,
@@ -91,7 +99,7 @@ impl ColumnVisibility {
 
     pub fn toggle(&mut self, column: SortColumn) {
         match column {
-            SortColumn::Name => {}
+            SortColumn::Name | SortColumn::OriginalLocation | SortColumn::DateDeleted => {}
             SortColumn::DateModified => self.date_modified = !self.date_modified,
             SortColumn::Type => self.file_type = !self.file_type,
             SortColumn::Size => self.size = !self.size,

@@ -7,6 +7,7 @@ use crate::background::workers::BackgroundWorkers;
 use crate::config::persistence::{LoadedSettings, save_settings};
 use crate::config::settings::{AppSettings, SidePaneMode};
 use crate::error::MicaError;
+use crate::filesystem::metadata::SortColumn;
 use crate::filesystem::navigation::nearest_existing;
 use crate::filesystem::places;
 use crate::filesystem::watcher::DirectoryWatcher;
@@ -67,7 +68,17 @@ pub struct MicaExplorerApp {
     pub(super) undo: Vec<UndoAction>,
     pub(super) redo: Vec<UndoAction>,
     message: Option<(String, String)>,
+    pub(super) question: Option<Question>,
     window_title: String,
+}
+
+/// Something that waits for a "yes".
+pub(super) struct Question {
+    pub title: &'static str,
+    pub text: String,
+    /// What the "yes" button says.
+    pub button: &'static str,
+    pub request: FileOpRequest,
 }
 
 impl MicaExplorerApp {
@@ -118,6 +129,7 @@ impl MicaExplorerApp {
             undo: Vec::new(),
             redo: Vec::new(),
             message: loaded.warning.map(|text| ("Settings".to_owned(), text)),
+            question: None,
             window_title: String::new(),
         };
         app.apply_colors(ctx);
@@ -175,6 +187,9 @@ impl MicaExplorerApp {
     /// Start loading what a tab should show.
     pub(super) fn load(&mut self, index: usize, kind: LoadKind) {
         let tab = &mut self.tabs[index];
+        if !SortColumn::all_in(&tab.path).contains(&tab.sort.column) {
+            tab.sort = self.settings.default_sort;
+        }
         let (generation, cancel) = tab.begin_loading(kind);
         let show_hidden = self.settings.show_hidden;
         if let Some(query) = tab.search_query.clone() {
@@ -320,6 +335,8 @@ impl MicaExplorerApp {
             BgEvent::MenuVerb { verb, paths } => {
                 if verb == "rename" {
                     self.perform(ctx, AppAction::StartRename);
+                } else if verb == "delete" {
+                    self.perform(ctx, AppAction::Delete { permanent: true });
                 } else if !paths.is_empty() {
                     self.perform(ctx, AppAction::Open(paths));
                 } else {
@@ -374,9 +391,8 @@ impl MicaExplorerApp {
         }
         self.ui.forget_subfolders();
         self.reload_active();
-        if self.active_shows_places() {
-            self.workers.refresh_places();
-        }
+        // The Recycle Bin may be full or empty now.
+        self.workers.refresh_places();
     }
 
     pub(super) fn reload_active(&mut self) {
@@ -403,7 +419,10 @@ impl MicaExplorerApp {
             && !places::is_virtual(&tab.path)
             && !places::is_network_server(&tab.path);
         if let Some(watcher) = &mut self.watcher {
-            watcher.watch(can_watch.then_some(tab.path.as_path()));
+            // Every drive has a folder for deleted items. Watch the one that is in use.
+            let bin = (tab.is_recycle_bin().then(|| tab.entries.first()).flatten())
+                .and_then(|e| e.path.parent());
+            watcher.watch(can_watch.then_some(tab.path.as_path()).or(bin));
         }
     }
 
@@ -438,6 +457,9 @@ impl MicaExplorerApp {
         if focused && (!self.was_focused || is_due) {
             self.places_loaded = Instant::now();
             self.workers.refresh_places();
+            if !self.was_focused && self.tab().is_recycle_bin() && !self.tab().loading {
+                self.reload_active();
+            }
         }
         if focused && self.active_shows_places() {
             ctx.request_repaint_after(refresh + Duration::from_millis(100));
@@ -455,6 +477,16 @@ impl MicaExplorerApp {
             }
         }
         for drop in drag_drop::take_dropped() {
+            if places::is_recycle_bin(&drop.dest_dir) {
+                // Programs that only let go of a copy keep their files.
+                if drop.kind == DropKind::Move {
+                    self.file_op(FileOpRequest::Delete {
+                        paths: drop.paths,
+                        permanent: false,
+                    });
+                }
+                continue;
+            }
             let request = match drop.kind {
                 DropKind::Copy => FileOpRequest::Copy {
                     sources: drop.paths,
@@ -701,8 +733,9 @@ impl MicaExplorerApp {
         let is_typing = ctx.egui_wants_keyboard_input();
         let has_menu = Popup::is_any_open(&ctx) || self.ui.context_menu.is_some();
         let has_focus = ctx.memory(|m| m.focused().is_some());
-        let keys = !is_typing && !has_menu && self.message.is_none();
-        let mut actions = if self.message.is_none() {
+        let has_dialog = self.message.is_some() || self.question.is_some();
+        let keys = !is_typing && !has_menu && !has_dialog;
+        let mut actions = if !has_dialog {
             keyboard::collect(&ctx, keys)
         } else {
             Vec::new()
@@ -716,11 +749,22 @@ impl MicaExplorerApp {
         }
 
         self.draw(ui, keys && !has_focus, &mut actions);
+        if has_dialog {
+            // Screen readers can still reach what lies behind it.
+            actions.clear();
+        }
 
         if let Some((title, text)) = &self.message
             && dialogs::show_message(&ctx, title, text, &self.colors)
         {
             self.message = None;
+        }
+        if let Some(q) = &self.question
+            && let Some(yes) = dialogs::ask(&ctx, q.title, &q.text, q.button, &self.colors)
+            && let Some(question) = self.question.take()
+            && yes
+        {
+            self.file_op(question.request);
         }
         if !actions.is_empty() {
             for action in actions {

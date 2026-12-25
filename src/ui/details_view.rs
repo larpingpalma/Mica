@@ -4,6 +4,7 @@ use crate::app::events::AppAction;
 use crate::app::state::TabState;
 use crate::config::settings::AppSettings;
 use crate::filesystem::metadata::{FileEntry, SortColumn};
+use crate::filesystem::places;
 use crate::theme::fonts::regular;
 use crate::theme::metrics::{CONTROL_RADIUS, TEXT};
 use crate::ui::Cx;
@@ -15,6 +16,7 @@ use egui::{
     Align, Color32, CursorIcon, Painter, Popup, Rect, Role, Sense, Stroke, StrokeKind, Ui, pos2,
     vec2,
 };
+use std::path::Path;
 
 const PADDING: f32 = 8.0;
 const FOLDER_WIDTH: f32 = 280.0;
@@ -37,12 +39,13 @@ impl Column {
     }
 }
 
-pub fn columns(settings: &AppSettings, searching: bool) -> Vec<Column> {
-    let visible = SortColumn::ALL
-        .into_iter()
+pub fn columns(settings: &AppSettings, folder: &Path, searching: bool) -> Vec<Column> {
+    let visible = SortColumn::all_in(folder)
+        .iter()
+        .copied()
         .filter(|c| settings.column_visibility.is_visible(*c))
         .map(|c| (Some(c), settings.column_widths.get(c)));
-    let folder = searching.then_some((None, FOLDER_WIDTH));
+    let folder = (searching && !places::is_recycle_bin(folder)).then_some((None, FOLDER_WIDTH));
     let mut left = 0.0;
     visible
         .chain(folder)
@@ -203,14 +206,14 @@ fn column_menu(
             fit.push(column);
         }
         if Item::new("Size All Columns to Fit").clicked(ui, menu) {
-            let all = SortColumn::ALL.into_iter();
+            let all = SortColumn::all_in(&tab.path).iter().copied();
             fit.extend(all.filter(|c| visibility.is_visible(*c)));
         }
         menu::separator(ui, &menu.colors);
-        for column in SortColumn::ALL {
+        for &column in SortColumn::all_in(&tab.path) {
             let item = Item::new(column.label())
                 .check(visibility.is_visible(column))
-                .enabled(column != SortColumn::Name);
+                .enabled(SortColumn::ALL[1..].contains(&column));
             if item.clicked(ui, menu) {
                 actions.push(AppAction::ToggleColumn(column));
             }
@@ -229,6 +232,8 @@ fn cell_text(entry: &FileEntry, column: SortColumn, extensions: bool) -> &str {
         SortColumn::Type => &entry.file_type,
         SortColumn::Size => &entry.size_str,
         SortColumn::DateCreated => &entry.created_str,
+        SortColumn::OriginalLocation => entry.recycled.as_ref().map_or("", |r| &r.folder),
+        SortColumn::DateDeleted => entry.recycled.as_ref().map_or("", |r| &r.deleted_str),
     }
 }
 

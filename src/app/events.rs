@@ -3,6 +3,7 @@ use crate::config::settings::SidePaneMode;
 use crate::filesystem::metadata::{SortColumn, ViewMode};
 use crate::theme::ThemeMode;
 use crate::windows::dwm::BackdropMode;
+use crate::windows::file_operations::RecycledItem;
 use crate::windows::shell::NewItemType;
 use std::path::PathBuf;
 
@@ -38,7 +39,6 @@ pub enum AppAction {
     Refresh,
     /// Open folders in Mica and files with their program.
     Open(Vec<PathBuf>),
-    OpenRecycleBin,
     SubmitAddress(String),
     FocusAddressBar,
     FocusSearch,
@@ -72,6 +72,9 @@ pub enum AppAction {
     Delete {
         permanent: bool,
     },
+    /// Put these items from the Recycle Bin back where they came from.
+    Restore(Vec<RecycledItem>),
+    EmptyRecycleBin,
     Undo,
     Redo,
     SelectAll,

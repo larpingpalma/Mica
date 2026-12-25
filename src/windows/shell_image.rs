@@ -14,8 +14,9 @@ use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHDefExtractIconW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
     SHGFI_SMALLICON, SHGFI_USEFILEATTRIBUTES, SHGSI_ICONLOCATION, SHGetFileInfoW,
-    SHGetStockIconInfo, SHSTOCKICONID, SHSTOCKICONINFO, SIID_FOLDER, SIID_LINK, SIIGBF,
-    SIIGBF_ICONONLY, SIIGBF_INCACHEONLY, SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
+    SHGetStockIconInfo, SHSTOCKICONID, SHSTOCKICONINFO, SIID_FOLDER, SIID_LINK, SIID_RECYCLER,
+    SIID_RECYCLERFULL, SIIGBF, SIIGBF_ICONONLY, SIIGBF_INCACHEONLY, SIIGBF_RESIZETOFIT,
+    SIIGBF_THUMBNAILONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 use windows::core::{Interface, PCWSTR};
@@ -31,6 +32,8 @@ pub enum ImageSource {
     Item(PathBuf, u64),
     /// A shell location such as This PC, by parsing name.
     Shell(Cow<'static, str>),
+    /// The Recycle Bin, and whether something is in it.
+    RecycleBin(bool),
     /// The little arrow on shortcuts.
     LinkOverlay,
     /// An icon inside a program file.
@@ -59,6 +62,8 @@ pub fn load(source: &ImageSource, sample: &Path, px: u32, thumbnail: bool) -> Op
             item_image(path.as_os_str(), px, thumbnail).or_else(|| type_icon(path, px))
         }
         ImageSource::Shell(name) => item_image((**name).as_ref(), px, false),
+        ImageSource::RecycleBin(false) => stock_icon(SIID_RECYCLER, px),
+        ImageSource::RecycleBin(true) => stock_icon(SIID_RECYCLERFULL, px),
         ImageSource::LinkOverlay => stock_icon(SIID_LINK, px),
         ImageSource::Program(file, index) => program_icon(file, *index, px),
     }

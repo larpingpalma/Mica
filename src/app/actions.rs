@@ -1,17 +1,17 @@
 use crate::app::events::AppAction;
-use crate::app::explorer::MicaExplorerApp;
+use crate::app::explorer::{MicaExplorerApp, Question};
 use crate::app::state::LoadKind;
 use crate::background::messages::{AddressTarget, BgEvent, FileOpRequest};
 use crate::config::settings::SidePaneMode;
 use crate::error::MicaResult;
-use crate::filesystem::metadata::{FileEntry, SortConfig, ViewMode};
+use crate::filesystem::metadata::{FileEntry, SortColumn, SortConfig, ViewMode};
 use crate::filesystem::navigation::{address_text, parent_directory};
 use crate::filesystem::places;
 use crate::windows::clipboard::{
     DropEffect, clipboard_sequence, get_clipboard_files, paths_to_clipboard_text,
     set_clipboard_files, set_clipboard_text,
 };
-use crate::windows::{drag_drop, native_menu, shell, window};
+use crate::windows::{drag_drop, native_menu, recycle_bin, shell, window};
 use egui::{Context, ViewportCommand};
 use std::path::{Path, PathBuf};
 
@@ -45,7 +45,9 @@ impl MicaExplorerApp {
                 self.select_tab(index);
             }
             AppAction::OpenInNewTab(path) => {
-                self.add_tab(path);
+                if !recycle_bin::is_stored(&path) {
+                    self.add_tab(path);
+                }
             }
             AppAction::DuplicateTab(id) => {
                 if let Some(index) = self.tab_index(id) {
@@ -129,7 +131,6 @@ impl MicaExplorerApp {
                 self.load(self.active, kind);
             }
             AppAction::Open(paths) => self.open(paths),
-            AppAction::OpenRecycleBin => shell::open_recycle_bin(),
             AppAction::SubmitAddress(text) => {
                 let (id, path) = (self.tab().id, self.tab().path.clone());
                 if text.trim() == address_text(&path) {
@@ -238,8 +239,52 @@ impl MicaExplorerApp {
             AppAction::Delete { permanent } => {
                 let paths = self.tab().selected_paths();
                 if !paths.is_empty() {
-                    self.file_op(FileOpRequest::Delete { paths, permanent });
+                    // There is no second Recycle Bin behind the first.
+                    if paths.iter().any(|p| recycle_bin::is_stored(p)) {
+                        let items = match paths.len() {
+                            1 => "this item".to_owned(),
+                            count => format!("these {count} items"),
+                        };
+                        self.question = Some(Question {
+                            title: "Delete permanently",
+                            text: format!(
+                                "Are you sure you want to permanently delete {items}? You can't undo this."
+                            ),
+                            button: "Delete",
+                            request: FileOpRequest::Delete {
+                                paths,
+                                permanent: true,
+                            },
+                        });
+                    } else {
+                        self.file_op(FileOpRequest::Delete { paths, permanent });
+                    }
                 }
+            }
+            AppAction::Restore(items) => {
+                if items.is_empty() {
+                    return;
+                }
+                let count = items.len();
+                let request = FileOpRequest::Restore(items);
+                if self.tab().selected_count == 0 && count > 1 {
+                    self.question = Some(Question {
+                        title: "Restore all items",
+                        text: format!("Are you sure you want to restore all {count} items?"),
+                        button: "Restore",
+                        request,
+                    });
+                } else {
+                    self.file_op(request);
+                }
+            }
+            AppAction::EmptyRecycleBin => {
+                self.question = Some(Question {
+                    title: "Empty Recycle Bin",
+                    text: "Are you sure you want to permanently delete everything in the Recycle Bin? You can't undo this.".to_owned(),
+                    button: "Empty",
+                    request: FileOpRequest::EmptyRecycleBin,
+                });
             }
             AppAction::Undo => {
                 if let Some(action) = self.undo.pop() {
@@ -261,7 +306,7 @@ impl MicaExplorerApp {
             }
             AppAction::CopySelectedPaths => {
                 let paths = self.selection_or_folder();
-                if !paths.is_empty() {
+                if !paths.is_empty() && !self.tab().is_recycle_bin() {
                     self.perform(ctx, AppAction::CopyPath(paths));
                 }
             }
@@ -277,6 +322,9 @@ impl MicaExplorerApp {
             AppAction::ChooseApp(path) => shell::choose_app(path, self.owner()),
             AppAction::Share => {
                 let paths = self.tab().selected_paths();
+                if self.tab().is_recycle_bin() {
+                    return;
+                }
                 self.window_task(move |hwnd| shell::share(&paths, hwnd));
             }
             AppAction::ShowProperties(paths) => {
@@ -291,7 +339,8 @@ impl MicaExplorerApp {
             AppAction::Pin(path) => self.workers.change_quick_access(path, true),
             AppAction::Unpin(path) => self.workers.change_quick_access(path, false),
             AppAction::StartDrag(paths) => {
-                if !paths.is_empty() && !drag_drop::is_dragging_out() {
+                let is_recycled = paths.iter().any(|p| recycle_bin::is_stored(p));
+                if !paths.is_empty() && !is_recycled && !drag_drop::is_dragging_out() {
                     window::post_task(self.hwnd, move |hwnd| drag_drop::drag_files(hwnd, paths));
                 }
             }
@@ -303,10 +352,11 @@ impl MicaExplorerApp {
             }
             AppAction::ShowNativeMenuAtFocus => {
                 let folder = self.tab().path.clone();
-                if places::is_virtual(&folder) {
+                let paths = self.tab().selected_paths();
+                let is_recycled = self.tab().is_recycle_bin() && !paths.is_empty();
+                if places::is_virtual(&folder) && !is_recycled {
                     return;
                 }
-                let paths = self.tab().selected_paths();
                 let pos = match self.ui.focus_rect {
                     Some(rect) if !paths.is_empty() => rect.left_center() + egui::vec2(24.0, 0.0),
                     _ => ctx.content_rect().center(),
@@ -391,6 +441,11 @@ impl MicaExplorerApp {
     }
 
     fn open(&mut self, paths: Vec<PathBuf>) {
+        // Deleted items have to be restored before they can be used.
+        if paths.iter().any(|p| recycle_bin::is_stored(p)) {
+            self.window_task(move |hwnd| shell::show_properties(paths, hwnd));
+            return;
+        }
         let (folders, files): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| self.is_folder(p));
         for file in files {
             let is_shortcut = file
@@ -438,7 +493,9 @@ impl MicaExplorerApp {
     }
 
     fn set_sort(&mut self, sort: SortConfig) {
-        self.settings.default_sort = sort;
+        if SortColumn::ALL.contains(&sort.column) {
+            self.settings.default_sort = sort;
+        }
         let tab = self.tab();
         tab.sort = sort;
         tab.sort_entries();
@@ -467,7 +524,7 @@ impl MicaExplorerApp {
 
     fn put_on_clipboard(&mut self, effect: DropEffect) {
         let paths = self.tab().selected_paths();
-        if paths.is_empty() {
+        if paths.is_empty() || self.tab().is_recycle_bin() {
             return;
         }
         match set_clipboard_files(&paths, effect) {

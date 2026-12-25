@@ -56,6 +56,8 @@ fn show_breadcrumbs(ui: &mut Ui, cx: &mut Cx, tab: &mut TabState, rect: Rect) {
         Icon::HOME
     } else if root.is_some() || places::is_this_pc(&tab.path) {
         Icon::THIS_PC
+    } else if tab.is_recycle_bin() {
+        Icon::RECYCLE_BIN
     } else {
         Icon::NETWORK
     };
@@ -197,7 +199,12 @@ fn chevron(
     }
 
     let folders = match parent {
-        None => Some(vec![places::home(), places::this_pc(), places::network()]),
+        None => Some(vec![
+            places::home(),
+            places::this_pc(),
+            places::network(),
+            places::recycle_bin(),
+        ]),
         Some(path) if places::is_home(path) => Some(
             cx.places
                 .quick

@@ -8,6 +8,7 @@ pub mod format;
 pub mod native_menu;
 pub mod painter;
 pub mod quick_access;
+pub mod recycle_bin;
 pub mod registry;
 pub mod shell;
 pub mod shell_image;

@@ -3,6 +3,7 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree,
     CoUninitialize, IDataObject,
@@ -10,8 +11,8 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     BHID_DataObject, BHID_SFUIObject, IContextMenu, ILFree, IShellItem, IShellItemArray,
-    SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHParseDisplayName, SIGDN,
-    SIGDN_FILESYSPATH,
+    SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists, SHGetIDListFromObject,
+    SHParseDisplayName, SIGDN, SIGDN_FILESYSPATH,
 };
 use windows::core::{PCWSTR, PWSTR, Result};
 
@@ -71,6 +72,10 @@ impl Pidl {
         Ok(Self(pidl))
     }
 
+    pub fn of(item: &IShellItem) -> Result<Self> {
+        unsafe { SHGetIDListFromObject(item) }.map(Self)
+    }
+
     pub fn as_ptr(&self) -> *const ITEMIDLIST {
         self.0
     }
@@ -107,6 +112,18 @@ pub fn item_name(item: &IShellItem, kind: SIGDN) -> Option<std::ffi::OsString> {
 
 pub fn item_path(item: &IShellItem) -> Option<PathBuf> {
     item_name(item, SIGDN_FILESYSPATH).map(PathBuf::from)
+}
+
+/// Windows counts in steps of 100 ns since 1601.
+pub fn system_time(ticks: u64) -> Option<SystemTime> {
+    let since_1970 = ticks.checked_sub(116_444_736_000_000_000)?;
+    Some(
+        UNIX_EPOCH
+            + Duration::new(
+                since_1970 / 10_000_000,
+                (since_1970 % 10_000_000) as u32 * 100,
+            ),
+    )
 }
 
 /// Same file or folder, ignoring case like Windows does.

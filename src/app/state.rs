@@ -2,6 +2,8 @@ use crate::background::messages::TabId;
 use crate::filesystem::directory::sort_entries;
 use crate::filesystem::metadata::{FileEntry, SortConfig, ViewMode};
 use crate::filesystem::navigation::{address_text, folder_display_name, parent_directory};
+use crate::filesystem::places;
+use crate::windows::file_operations::RecycledItem;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -134,6 +136,10 @@ impl TabState {
             Some(query) => format!("{query} - Search Results in {}", self.folder_name()),
             None => self.folder_name(),
         }
+    }
+
+    pub fn is_recycle_bin(&self) -> bool {
+        places::is_recycle_bin(&self.path)
     }
 
     pub fn folder_name(&self) -> String {
@@ -335,6 +341,21 @@ impl TabState {
             .filter(|e| self.selected.contains(&e.path))
     }
 
+    /// What to restore from the Recycle Bin: the selection, or everything if nothing is selected.
+    pub fn items_to_restore(&self) -> Vec<RecycledItem> {
+        let wanted = |e: &&FileEntry| self.selected_count == 0 || self.selected.contains(&e.path);
+        self.entries
+            .iter()
+            .filter(wanted)
+            .filter_map(|e| {
+                Some(RecycledItem {
+                    original: e.recycled.as_ref()?.original.clone(),
+                    stored: e.path.clone(),
+                })
+            })
+            .collect()
+    }
+
     /// The entry that rename, properties and the details pane refer to.
     pub fn primary_entry(&self) -> Option<&FileEntry> {
         self.focus_index()
@@ -347,6 +368,9 @@ impl TabState {
         let Some(entry) = self.primary_entry() else {
             return;
         };
+        if entry.recycled.is_some() {
+            return;
+        }
         let shown = entry.display_name(show_extensions);
         self.rename = Some(RenameState {
             path: entry.path.clone(),

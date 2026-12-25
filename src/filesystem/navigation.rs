@@ -49,6 +49,9 @@ pub fn list_subdirectories(path: &Path, show_hidden: bool) -> Vec<PathBuf> {
     if places::is_this_pc(path) {
         return drives::list_drives().into_iter().map(|d| d.path).collect();
     }
+    if places::is_recycle_bin(path) {
+        return Vec::new();
+    }
     let mut entries = super::directory::read_directory(path, show_hidden).unwrap_or_default();
     entries.retain(|e| e.is_dir);
     super::directory::sort_entries(&mut entries, Default::default());

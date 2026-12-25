@@ -1,9 +1,11 @@
+use crate::filesystem::places;
 use crate::windows::com::wide;
 use crate::windows::format;
+use crate::windows::recycle_bin::Recycled;
 use crate::windows::shell_image::ImageSource;
 use serde::{Deserialize, Serialize};
 use std::os::windows::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,6 +17,9 @@ pub enum SortColumn {
     Type,
     Size,
     DateCreated,
+    // Only in the Recycle Bin.
+    OriginalLocation,
+    DateDeleted,
 }
 
 impl SortColumn {
@@ -26,6 +31,25 @@ impl SortColumn {
         Self::DateCreated,
     ];
 
+    pub const RECYCLE_BIN: [Self; 7] = [
+        Self::Name,
+        Self::OriginalLocation,
+        Self::DateDeleted,
+        Self::Size,
+        Self::Type,
+        Self::DateModified,
+        Self::DateCreated,
+    ];
+
+    /// The columns that exist in a folder.
+    pub fn all_in(folder: &Path) -> &'static [Self] {
+        if places::is_recycle_bin(folder) {
+            &Self::RECYCLE_BIN
+        } else {
+            &Self::ALL
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Name => "Name",
@@ -33,12 +57,14 @@ impl SortColumn {
             Self::Type => "Type",
             Self::Size => "Size",
             Self::DateCreated => "Date created",
+            Self::OriginalLocation => "Original location",
+            Self::DateDeleted => "Date deleted",
         }
     }
 
     /// Explorer starts with the newest and the largest.
     pub fn ascending_by_default(self) -> bool {
-        matches!(self, Self::Name | Self::Type)
+        matches!(self, Self::Name | Self::Type | Self::OriginalLocation)
     }
 }
 
@@ -119,6 +145,8 @@ pub struct FileEntry {
     pub modified_str: String,
     pub created_str: String,
     pub size_str: String,
+    /// Set for items in the Recycle Bin. Their `path` is where they are kept until then.
+    pub recycled: Option<Box<Recycled>>,
 }
 
 impl FileEntry {
@@ -230,5 +258,6 @@ pub fn build_file_entry(path: PathBuf, metadata: &std::fs::Metadata) -> FileEntr
         attributes,
         size,
         modified,
+        recycled: None,
     }
 }

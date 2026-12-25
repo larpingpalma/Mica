@@ -3,6 +3,7 @@
 
 use super::com::{Pidl, item_path, same_path, shell_item, wide};
 use super::native_menu;
+use super::recycle_bin;
 use crate::error::{MicaError, MicaResult};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -10,11 +11,10 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, BHID_SFUIObject, FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
-    FOF_NOCONFIRMMKDIR, FOF_RENAMEONCOLLISION, FOF_WANTNUKEWARNING, FOLDERID_RecycleBinFolder,
-    FileOperation, IEnumShellItems, IFileOperation, IFileOperationProgressSink,
-    IFileOperationProgressSink_Impl, IShellItem, KF_FLAG_DEFAULT, SHELLSTATEA,
-    SHGetKnownFolderItem, SHGetSetSettings, SSF_NOCONFIRMRECYCLE,
+    BHID_SFUIObject, FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR,
+    FOF_RENAMEONCOLLISION, FOF_WANTNUKEWARNING, FileOperation, IFileOperation,
+    IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem, SHELLSTATEA,
+    SHGetSetSettings, SSF_NOCONFIRMRECYCLE,
 };
 use windows::core::{HRESULT, PCWSTR, Ref, Result as WinResult, implement};
 
@@ -23,7 +23,7 @@ use windows::core::{HRESULT, PCWSTR, Ref, Result as WinResult, implement};
 pub struct RecycledItem {
     pub original: PathBuf,
     /// Where the Recycle Bin keeps it: `C:\$Recycle.Bin\...\$R123456.txt`.
-    stored: PathBuf,
+    pub stored: PathBuf,
 }
 
 /// How to take back an operation. Reverting one yields the action that redoes it.
@@ -37,6 +37,8 @@ pub enum UndoAction {
     Created(Vec<PathBuf>),
     /// Items that went to the Recycle Bin.
     Recycled(Vec<RecycledItem>),
+    /// Items that came back from the Recycle Bin, and what bringing them back is called.
+    Restored(Vec<PathBuf>, &'static str),
 }
 
 impl UndoAction {
@@ -46,6 +48,7 @@ impl UndoAction {
             Self::Move(_) => "Move",
             Self::Created(_) => "New",
             Self::Recycled(_) => "Delete",
+            Self::Restored(_, label) => label,
         }
     }
 }
@@ -350,14 +353,19 @@ fn asks_before_recycling() -> bool {
     }
 }
 
+/// Windows asks before something is gone for good, but not for items that are already in the
+/// Recycle Bin. The caller has to do that.
 pub fn delete_items(
     paths: &[PathBuf],
     permanent: bool,
     confirm: bool,
     owner: Option<isize>,
 ) -> MicaResult<Outcome> {
-    let flags = if permanent {
+    let is_recycled = paths.iter().any(|p| recycle_bin::is_stored(p));
+    let flags = if permanent && confirm && !is_recycled {
         FILEOPERATION_FLAGS(0)
+    } else if permanent {
+        FOF_NOCONFIRMATION
     } else if confirm && asks_before_recycling() {
         FOF_ALLOWUNDO | FOF_WANTNUKEWARNING
     } else {
@@ -365,10 +373,23 @@ pub fn delete_items(
         FOF_ALLOWUNDO | FOF_WANTNUKEWARNING | FOF_NOCONFIRMATION
     };
     let op = Operation::new(flags, owner)?;
-    for path in paths {
-        unsafe { op.op.DeleteItem(&item(path)?, None) }.map_err(failed)?;
+    if is_recycled {
+        // Deleted through the Recycle Bin, so that it also forgets about them.
+        let found = recycle_bin::find(paths);
+        if let (true, Some(gone)) = (found.is_empty(), paths.first()) {
+            return Err(MicaError::NotFound(gone.clone()));
+        }
+        for (_, item) in &found {
+            unsafe { op.op.DeleteItem(item, None) }.map_err(failed)?;
+        }
+    } else {
+        for path in paths {
+            unsafe { op.op.DeleteItem(&item(path)?, None) }.map_err(failed)?;
+        }
     }
-    let recycled: Vec<_> = requested(op.run()?, paths)
+    let log = op.run()?;
+    recycle_bin::forget(paths);
+    let recycled: Vec<_> = requested(log, paths)
         .into_iter()
         .filter(|(_, stored)| !stored.as_os_str().is_empty())
         .map(|(original, stored)| RecycledItem { original, stored })
@@ -379,38 +400,44 @@ pub fn delete_items(
     })
 }
 
-fn restore(items: &[RecycledItem]) -> MicaResult<Outcome> {
-    // Only items reached through the Recycle Bin folder know how to be restored.
-    let bin: IEnumShellItems = unsafe {
-        SHGetKnownFolderItem::<IShellItem>(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)
-            .and_then(|bin| bin.BindToHandler(None, &BHID_EnumItems))
-            .map_err(failed)?
-    };
-    let mut waiting: Vec<&RecycledItem> = items.iter().collect();
+/// Put items from the Recycle Bin back where they came from. `label` names this in the redo or
+/// undo menu.
+pub fn restore(
+    items: &[RecycledItem],
+    label: &'static str,
+    owner: Option<isize>,
+) -> MicaResult<Outcome> {
+    let stored: Vec<PathBuf> = items.iter().map(|i| i.stored.clone()).collect();
     let mut restored = Vec::new();
-    while !waiting.is_empty() {
-        let mut next = [None];
-        let found = unsafe { bin.Next(&mut next, None) };
-        let (Ok(()), [Some(item)]) = (found, next) else {
-            break;
-        };
-        let Some(path) = item_path(&item) else {
+    let mut error = None;
+    for (path, item) in recycle_bin::find(&stored) {
+        let Some(recycled) = items.iter().find(|i| same_path(&i.stored, &path)) else {
             continue;
         };
-        if let Some(i) = waiting.iter().position(|w| same_path(&w.stored, &path)) {
-            let recycled = waiting.swap_remove(i);
-            unsafe { item.BindToHandler(None, &BHID_SFUIObject) }
-                .and_then(|menu| native_menu::invoke_verb(&menu, 0, "undelete"))
-                .map_err(failed)?;
+        let result = unsafe { item.BindToHandler(None, &BHID_SFUIObject) }
+            .and_then(|menu| native_menu::invoke_verb(&menu, owner.unwrap_or(0), "undelete"));
+        if let Err(e) = result {
+            error = Some(failed(e));
+            break;
+        }
+        // It stays if someone decided against replacing a newer file.
+        if path.symlink_metadata().is_err() {
             restored.push(recycled.original.clone());
         }
     }
-    if let (Some(gone), true) = (waiting.first(), restored.is_empty()) {
-        return Err(MicaError::NotFound(gone.original.clone()));
+    recycle_bin::forget(&stored);
+    if restored.is_empty() {
+        return match (error, items.first()) {
+            (Some(error), _) => Err(error),
+            (None, Some(item)) if item.stored.symlink_metadata().is_err() => {
+                Err(MicaError::NotFound(item.original.clone()))
+            }
+            _ => Err(MicaError::Cancelled),
+        };
     }
     Ok(Outcome {
         select: restored.clone(),
-        undo: Some(UndoAction::Created(restored)),
+        undo: Some(UndoAction::Restored(restored, label)),
     })
 }
 
@@ -418,8 +445,10 @@ fn restore(items: &[RecycledItem]) -> MicaResult<Outcome> {
 pub fn revert(action: UndoAction, owner: Option<isize>) -> MicaResult<Outcome> {
     match action {
         UndoAction::Rename(items) => rename_items(&items, owner),
-        UndoAction::Created(paths) => delete_items(&paths, false, false, owner),
-        UndoAction::Recycled(items) => restore(&items),
+        UndoAction::Created(paths) | UndoAction::Restored(paths, _) => {
+            delete_items(&paths, false, false, owner)
+        }
+        UndoAction::Recycled(items) => restore(&items, "Delete", owner),
         UndoAction::Move(items) => {
             let op = Operation::new(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR, None)?;
             for (original, current) in &items {

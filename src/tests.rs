@@ -10,11 +10,13 @@ use crate::filesystem::navigation::{
 };
 use crate::filesystem::places;
 use crate::filesystem::search::{matches_query, search_directories};
+use crate::ui::dialogs::ask;
 use crate::ui::file_view::find_typed;
 use crate::windows::com::ComApartment;
 use crate::windows::drag_drop::{DropKind, choose_effect};
 use crate::windows::file_operations::{self as ops, UndoAction, unique_path};
 use crate::windows::format::{byte_size, compare_names, type_name};
+use crate::windows::recycle_bin;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -420,6 +422,173 @@ fn deleted_files_come_back_from_the_recycle_bin() {
         std::fs::read_to_string(&file).expect("read"),
         "do not lose me"
     );
+}
+
+/// Only the entries that came from `dir`: the rest belongs to whoever runs the tests.
+fn deleted_from(dir: &TempDir) -> Vec<FileEntry> {
+    let mut entries = read_directory(&places::recycle_bin(), false).expect("read Recycle Bin");
+    let folder = dir.0.display().to_string();
+    entries.retain(|e| {
+        let from = e.recycled.as_ref().map(|r| r.folder.to_lowercase());
+        from == Some(folder.to_lowercase())
+    });
+    entries
+}
+
+#[test]
+fn recycle_bin_lists_restores_and_deletes_for_good() {
+    let dir = TempDir::new("bin");
+    let _com = ComApartment::new();
+    let folder = dir.folder("Photos");
+    std::fs::write(folder.join("inside.txt"), "12345").expect("write");
+    let paths = [
+        dir.file("report.txt", "keep"),
+        dir.file("junk.txt", "gone"),
+        folder,
+    ];
+    ops::delete_items(&paths, false, false, None).expect("delete");
+
+    let mut entries = deleted_from(&dir);
+    sort_entries(&mut entries, SortConfig::default());
+    assert_eq!(names(&entries), ["Photos", "junk.txt", "report.txt"]);
+    assert!(entries[0].is_dir);
+    assert_eq!(
+        entries[0].size, 5,
+        "the size of a folder is what it contains"
+    );
+    assert_eq!(entries[2].extension, "txt");
+    for entry in &entries {
+        assert!(recycle_bin::is_stored(&entry.path));
+        assert!(entry.recycled.as_ref().is_some_and(|r| r.deleted.is_some()));
+    }
+
+    let mut tab = TabState::new(
+        1,
+        places::recycle_bin(),
+        SortConfig::default(),
+        ViewMode::Details,
+    );
+    tab.entries = entries;
+    assert_eq!(
+        tab.items_to_restore().len(),
+        3,
+        "everything without a selection"
+    );
+    tab.select_single(2);
+    tab.start_rename(true);
+    assert!(tab.rename.is_none(), "deleted items cannot be renamed");
+    let restored = ops::restore(&tab.items_to_restore(), "Restore", None).expect("restore");
+    assert_eq!(restored.undo.map(|u| u.label()), Some("Restore"));
+    assert_eq!(std::fs::read_to_string(&paths[0]).expect("read"), "keep");
+    assert!(!paths[1].exists());
+
+    let left: Vec<PathBuf> = deleted_from(&dir).into_iter().map(|e| e.path).collect();
+    assert_eq!(left.len(), 2);
+    ops::delete_items(&left, true, false, None).expect("delete for good");
+    assert!(deleted_from(&dir).is_empty());
+    for path in left {
+        let info = recycle_bin::info_file(&path).expect("name");
+        assert!(!path.exists() && !info.exists());
+    }
+}
+
+#[test]
+fn recycle_bin_information_is_read_from_both_formats() {
+    let build = |version: u64, path: &str| {
+        let mut bytes = Vec::new();
+        for number in [version, 42, 116_444_736_000_000_000 + 10_000_000] {
+            bytes.extend(number.to_le_bytes());
+        }
+        let mut units: Vec<u16> = path.encode_utf16().chain([0]).collect();
+        if version == 1 {
+            units.resize(260, 0);
+        } else {
+            bytes.extend((units.len() as u32).to_le_bytes());
+        }
+        bytes.extend(units.iter().flat_map(|u| u.to_le_bytes()));
+        bytes
+    };
+    let second = UNIX_EPOCH + std::time::Duration::from_secs(1);
+    let path = r"C:\Users\Zoë\日本.txt";
+    for version in [1, 2] {
+        let info = recycle_bin::parse_info(&build(version, path));
+        assert_eq!(info, Some((PathBuf::from(path), 42, Some(second))));
+    }
+    assert_eq!(recycle_bin::parse_info(&build(3, path)), None);
+    assert_eq!(recycle_bin::parse_info(&build(2, path)[..20]), None);
+    assert_eq!(recycle_bin::parse_info(&[]), None);
+}
+
+#[test]
+fn questions_wait_for_an_answer() {
+    use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+    let answer = |events: Vec<Vec<Event>>| {
+        let ctx = egui::Context::default();
+        crate::theme::fonts::install_system_fonts(&ctx);
+        let colors =
+            crate::theme::ThemeColors::resolve(crate::theme::ThemeMode::Dark, Default::default());
+        let mut result = None;
+        for events in [vec![], vec![]].into_iter().chain(events) {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let ctx = ui.ctx().clone();
+                result = result.or(ask(&ctx, "Title", "Text", "Delete", &colors));
+            });
+            output.textures_delta.clear();
+        }
+        result
+    };
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let click = |pos| {
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        vec![
+            vec![Event::PointerMoved(pos)],
+            vec![button(true)],
+            vec![button(false)],
+        ]
+    };
+    assert_eq!(answer(vec![]), None);
+    assert_eq!(answer(vec![vec![key(Key::Enter)]]), Some(true));
+    assert_eq!(answer(vec![vec![key(Key::Escape)]]), Some(false));
+    // The buttons sit at the right end, "Cancel" last.
+    let hits: Vec<_> = (0..15)
+        .map(|i| answer(click(pos2(420.0 + 20.0 * i as f32, 340.0))))
+        .collect();
+    assert!(hits.contains(&Some(true)) && hits.contains(&Some(false)));
+    let yes = hits.iter().rposition(|h| *h == Some(true));
+    let no = hits.iter().position(|h| *h == Some(false));
+    assert!(yes < no, "{hits:?}");
+}
+
+#[test]
+fn recycle_bin_opens_by_name() {
+    let _com = ComApartment::new();
+    for text in ["Recycle Bin", " recycle bin", "shell:RecycleBinFolder"] {
+        assert!(recycle_bin::is_address(text), "{text}");
+    }
+    assert!(!recycle_bin::is_address("recycle"));
+    let stored = |p: &str| recycle_bin::is_stored(Path::new(p));
+    assert!(stored(r"C:\$Recycle.Bin\S-1-5-21\$RABC123.txt"));
+    assert!(!stored(r"C:\$Recycle.Bin\S-1-5-21\$RABC123\inside.txt"));
+    assert!(!stored(r"C:\Users\me\$RABC123.txt"));
+    let files = [PathBuf::from(r"D:\a.txt")];
+    let drop = choose_effect(&files, &places::recycle_bin(), true, false, false);
+    assert_eq!(drop, Some(DropKind::Move));
 }
 
 #[test]

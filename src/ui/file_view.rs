@@ -288,7 +288,7 @@ fn show_list(ui: &mut Ui, cx: &mut Cx, tab: &mut TabState) {
     let area = ui.max_rect();
     let is_details = tab.view_mode == ViewMode::Details;
     let columns = if is_details {
-        details_view::columns(cx.settings, tab.search_query.is_some())
+        details_view::columns(cx.settings, &tab.path, tab.search_query.is_some())
     } else {
         Vec::new()
     };
@@ -386,7 +386,7 @@ fn show_items(
         let name = entry.display_name(cx.settings.show_extensions);
         let selected = tab.selected.contains(&entry.path);
         describe_selected(&response, Role::ListItem, selected, name);
-        if entry.is_dir {
+        if entry.is_dir && entry.recycled.is_none() {
             cx.drops.add(rect.intersect(list), &entry.path, &entry.name);
         }
         let state = ItemState {
@@ -430,7 +430,11 @@ fn info_tip(cx: &Cx, entry: &FileEntry, response: Response, elided: bool) {
         if elided {
             lines.push(entry.name.clone());
         }
-        if entry.is_dir {
+        if let Some(recycled) = &entry.recycled {
+            lines.push(format!("Original location: {}", recycled.folder));
+            lines.push(format!("Date deleted: {}", recycled.deleted_str));
+            lines.push(format!("Size: {}", entry.size_str));
+        } else if entry.is_dir {
             lines.push(format!(
                 "Date created: {}",
                 crate::windows::format::date_time(entry.created)

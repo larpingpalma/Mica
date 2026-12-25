@@ -2,12 +2,12 @@ use crate::background::messages::{AddressTarget, BgEvent, FileOpRequest, History
 use crate::error::{MicaError, MicaResult};
 use crate::filesystem::directory::{sort_entries, visit_directory};
 use crate::filesystem::metadata::SortConfig;
-use crate::filesystem::search::search_directories;
+use crate::filesystem::search::{matches_query, search_directories};
 use crate::filesystem::{drives, navigation, places};
 use crate::windows::clipboard::clear_clipboard_if_unchanged;
 use crate::windows::com::spawn_sta;
 use crate::windows::file_operations::{self as ops, Outcome, UndoAction};
-use crate::windows::{quick_access, shell};
+use crate::windows::{quick_access, recycle_bin, shell};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::Context;
 use std::io::Read;
@@ -121,6 +121,22 @@ impl BackgroundWorkers {
     ) {
         let events = self.events();
         spawn_sta("search", move || {
+            if places::is_recycle_bin(&location) {
+                let mut entries = Vec::new();
+                let _ = visit_directory(&location, show_hidden, |entry| {
+                    if matches_query(&entry.name, &query) {
+                        entries.push(entry);
+                    }
+                    !cancel.load(Ordering::Relaxed)
+                });
+                events.send(BgEvent::Entries {
+                    tab_id,
+                    generation,
+                    entries,
+                });
+                events.send(BgEvent::Completed { tab_id, generation });
+                return;
+            }
             let roots = if places::is_home(&location) {
                 shell::user_profile().into_iter().collect()
             } else if places::is_this_pc(&location) {
@@ -266,6 +282,7 @@ fn load_places() -> Places {
         quick: quick_access::list(),
         clouds: quick_access::cloud_folders(),
         new_types: shell::new_item_types(),
+        bin_has_items: recycle_bin::has_items(),
     }
 }
 
@@ -294,6 +311,8 @@ fn run_file_op(request: FileOpRequest, owner: Option<isize>) -> MicaResult<Outco
         FileOpRequest::Delete { paths, permanent } => {
             ops::delete_items(&paths, permanent, true, owner)
         }
+        FileOpRequest::Restore(items) => ops::restore(&items, "Restore", owner),
+        FileOpRequest::EmptyRecycleBin => recycle_bin::empty(owner).map(|()| Outcome::default()),
         FileOpRequest::CreateFolder { dir } => ops::create_folder(&dir, owner).map(created),
         FileOpRequest::CreateFile { dir, kind } => {
             let contents = kind.contents()?;
@@ -305,6 +324,9 @@ fn run_file_op(request: FileOpRequest, owner: Option<isize>) -> MicaResult<Outco
 
 fn resolve_address(text: &str, current: &Path) -> Result<AddressTarget, String> {
     let text = text.trim().trim_matches('"').trim();
+    if recycle_bin::is_address(text) {
+        return Ok(AddressTarget::Folder(places::recycle_bin()));
+    }
     if let Some(place) = places::from_name(text) {
         return Ok(AddressTarget::Folder(place));
     }

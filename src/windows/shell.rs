@@ -136,12 +136,6 @@ pub fn run_command(line: &str, directory: &Path) -> MicaResult<()> {
     Err(MicaError::NotFound(PathBuf::from(line)))
 }
 
-pub fn open_recycle_bin() {
-    spawn_sta("recycle-bin", || {
-        let _ = execute("shell:RecycleBinFolder".as_ref(), "", None, 0, false);
-    });
-}
-
 pub fn show_properties(paths: Vec<PathBuf>, owner: isize) -> MicaResult<()> {
     native_menu::invoke_on(&paths, owner, "properties")
         .map_err(|e| MicaError::Win32(format!("Properties are not available: {}", e.message())))

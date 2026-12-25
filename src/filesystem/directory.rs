@@ -4,6 +4,7 @@ use crate::filesystem::places;
 use crate::windows::com::{item_name, shell_item, wide};
 use crate::windows::format;
 use crate::windows::quick_access::children;
+use crate::windows::recycle_bin;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use windows::Win32::UI::Shell::{SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY};
@@ -27,6 +28,10 @@ pub fn visit_directory(
     show_hidden: bool,
     mut visit: impl FnMut(FileEntry) -> bool,
 ) -> MicaResult<()> {
+    if places::is_recycle_bin(path) {
+        // Emptying it deletes hidden items too, so nobody should miss them.
+        return recycle_bin::visit(|entry| !is_visible(&entry, true) || visit(entry));
+    }
     if places::is_network(path) || places::is_network_server(path) {
         for entry in network_children(path)? {
             if !visit(entry) {
@@ -78,6 +83,7 @@ fn network_children(path: &Path) -> MicaResult<Vec<FileEntry>> {
                 file_type: format::type_name("", true),
                 modified_str: String::new(),
                 size_str: String::new(),
+                recycled: None,
                 path: target,
             })
         })
@@ -95,6 +101,14 @@ pub fn sort_entries(entries: &mut [FileEntry], sort: SortConfig) {
             SortColumn::DateCreated => a.created.cmp(&b.created),
             SortColumn::Type => a.file_type.cmp(&b.file_type),
             SortColumn::Size => a.size.cmp(&b.size),
+            SortColumn::OriginalLocation => {
+                let folder = |e: &FileEntry| e.recycled.as_ref().map(|r| r.folder.to_lowercase());
+                folder(a).cmp(&folder(b))
+            }
+            SortColumn::DateDeleted => {
+                let deleted = |e: &FileEntry| e.recycled.as_ref().and_then(|r| r.deleted);
+                deleted(a).cmp(&deleted(b))
+            }
         };
         let (folders_first, order) = if sort.ascending {
             (folders_first, order)

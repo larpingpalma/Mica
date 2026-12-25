@@ -1,6 +1,7 @@
 //! The classic shell context menu ("Show more options") with every installed extension.
 
 use super::com::{item_context_menu, shell_item, wide};
+use super::recycle_bin;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -87,9 +88,17 @@ pub fn invoke_verb(menu: &IContextMenu, hwnd: isize, verb: &str) -> Result<()> {
     unsafe { menu.InvokeCommand((&raw const info).cast::<CMINVOKECOMMANDINFO>()) }
 }
 
+fn menu_of(paths: &[PathBuf]) -> Result<IContextMenu> {
+    if paths.iter().any(|p| recycle_bin::is_stored(p)) {
+        recycle_bin::context_menu(paths)
+    } else {
+        item_context_menu(paths)
+    }
+}
+
 /// Run a shell verb on files or folders.
 pub fn invoke_on(paths: &[PathBuf], hwnd: isize, verb: &str) -> Result<()> {
-    invoke_verb(&item_context_menu(paths)?, hwnd, verb)
+    invoke_verb(&menu_of(paths)?, hwnd, verb)
 }
 
 fn command_verb(menu: &IContextMenu, command: u32) -> String {
@@ -124,7 +133,7 @@ pub fn show(hwnd: isize, folder: &Path, paths: &[PathBuf], x: i32, y: i32) -> Op
                 .ok()?
         }
     } else {
-        item_context_menu(paths).ok()?
+        menu_of(paths).ok()?
     };
     let flags = if paths.is_empty() {
         CMF_NORMAL
@@ -151,7 +160,9 @@ pub fn show(hwnd: isize, folder: &Path, paths: &[PathBuf], x: i32, y: i32) -> Op
     let verb = command_verb(&menu, command);
     let opens_folder =
         matches!(verb.as_str(), "open" | "explore") && paths.len() == 1 && paths[0].is_dir();
-    if verb == "rename" || opens_folder {
+    // Windows would not ask before deleting something from the Recycle Bin.
+    let is_final = verb == "delete" && paths.iter().any(|p| recycle_bin::is_stored(p));
+    if verb == "rename" || opens_folder || is_final {
         return Some(verb);
     }
 

@@ -69,6 +69,10 @@ fn selection_menu(
         cx.state.context_menu = None;
         return;
     };
+    if tab.is_recycle_bin() {
+        recycled_menu(popup, cx, tab, pos, actions);
+        return;
+    }
     let paths = tab.selected_paths();
     let is_single = selected.len() == 1;
     let all_folders = selected.iter().all(|e| e.is_dir);
@@ -179,6 +183,49 @@ fn selection_menu(
     });
 }
 
+/// For deleted items.
+fn recycled_menu(
+    popup: Popup<'_>,
+    cx: &mut Cx,
+    tab: &TabState,
+    pos: Pos2,
+    actions: &mut Vec<AppAction>,
+) {
+    let paths = tab.selected_paths();
+    menu::show(popup, WIDTH, cx.colors, cx.images, |ui, menu| {
+        if Item::new("Restore").icon(Icon::UNDO).clicked(ui, menu) {
+            actions.push(AppAction::Restore(tab.items_to_restore()));
+        }
+        if Item::new("Delete permanently")
+            .icon(Icon::Delete)
+            .shortcut("Delete")
+            .clicked(ui, menu)
+        {
+            actions.push(AppAction::Delete { permanent: true });
+        }
+        separator(ui, &menu.colors);
+        if Item::new("Properties")
+            .icon(Icon::PROPERTIES)
+            .shortcut("Alt+Enter")
+            .clicked(ui, menu)
+        {
+            actions.push(AppAction::ShowProperties(paths.clone()));
+        }
+        separator(ui, &menu.colors);
+        more_options(ui, menu, &tab.path, &paths, pos, actions);
+    });
+}
+
+fn empty_bin_item(ui: &mut Ui, menu: &mut Menu, enabled: bool, actions: &mut Vec<AppAction>) {
+    if Item::new("Empty Recycle Bin")
+        .icon(Icon::RECYCLE_BIN)
+        .enabled(enabled)
+        .clicked(ui, menu)
+    {
+        actions.push(AppAction::EmptyRecycleBin);
+    }
+}
+
 fn open_with_menu(
     ui: &mut Ui,
     menu: &mut Menu,
@@ -279,6 +326,18 @@ fn background_menu(
         {
             actions.push(AppAction::Refresh);
         }
+        if tab.is_recycle_bin() {
+            let any = !tab.entries.is_empty();
+            separator(ui, &menu.colors);
+            if Item::new("Restore all items")
+                .icon(Icon::UNDO)
+                .enabled(any)
+                .clicked(ui, menu)
+            {
+                actions.push(AppAction::Restore(tab.items_to_restore()));
+            }
+            empty_bin_item(ui, menu, any, actions);
+        }
         if !is_folder {
             return;
         }
@@ -340,6 +399,7 @@ fn place_menu(
     actions: &mut Vec<AppAction>,
 ) {
     let is_virtual = places::is_virtual(path);
+    let bin_has_items = cx.places.bin_has_items;
     let can_paste = cx.clipboard_has_files;
     let is_frequent = !pinned && cx.places.quick.iter().any(|q| q.path == path);
     let extension = path
@@ -379,6 +439,10 @@ fn place_menu(
             {
                 actions.push(AppAction::Navigate(parent.clone()));
             }
+        }
+        if places::is_recycle_bin(path) {
+            separator(ui, &menu.colors);
+            empty_bin_item(ui, menu, bin_has_items, actions);
         }
         if is_virtual {
             return;

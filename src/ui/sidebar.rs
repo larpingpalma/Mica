@@ -90,6 +90,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, tab: &TabState) {
                 "Network",
                 true,
             );
+            let bin = places::recycle_bin();
+            top_row(ui, cx, &mut selected, "bottom", &bin, "Recycle Bin", false);
             ui.add_space(8.0);
         });
 }
@@ -252,7 +254,7 @@ fn show_row(ui: &mut Ui, cx: &mut Cx, selected: &mut Selected, row: &Row) {
         colors.text,
     );
 
-    if !places::is_virtual(row.path) {
+    if !places::is_virtual(row.path) || places::is_recycle_bin(row.path) {
         cx.drops.add(rect, row.path, row.name);
     }
     if response.clicked() {

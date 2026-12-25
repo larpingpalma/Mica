@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 const HOME: &str = "mica:home";
 const THIS_PC: &str = "mica:this-pc";
 const NETWORK: &str = "mica:network";
+const RECYCLE_BIN: &str = "mica:recycle-bin";
 
 pub fn home() -> PathBuf {
     PathBuf::from(HOME)
@@ -17,6 +18,10 @@ pub fn this_pc() -> PathBuf {
 
 pub fn network() -> PathBuf {
     PathBuf::from(NETWORK)
+}
+
+pub fn recycle_bin() -> PathBuf {
+    PathBuf::from(RECYCLE_BIN)
 }
 
 pub fn is_home(path: &Path) -> bool {
@@ -31,6 +36,10 @@ pub fn is_network(path: &Path) -> bool {
     path.as_os_str() == NETWORK
 }
 
+pub fn is_recycle_bin(path: &Path) -> bool {
+    path.as_os_str() == RECYCLE_BIN
+}
+
 /// Not a folder on disk: files cannot be created, pasted or dropped here.
 pub fn is_virtual(path: &Path) -> bool {
     virtual_name(path).is_some()
@@ -43,6 +52,8 @@ pub fn virtual_name(path: &Path) -> Option<&'static str> {
         Some("This PC")
     } else if is_network(path) {
         Some("Network")
+    } else if is_recycle_bin(path) {
+        Some("Recycle Bin")
     } else {
         None
     }

@@ -1,7 +1,7 @@
 use crate::error::MicaError;
 use crate::filesystem::drives::DriveInfo;
 use crate::filesystem::metadata::FileEntry;
-use crate::windows::file_operations::{Outcome, UndoAction};
+use crate::windows::file_operations::{Outcome, RecycledItem, UndoAction};
 use crate::windows::quick_access::{CloudFolder, QuickItem};
 use crate::windows::shell::{KnownFolder, NewItemType, OpenWithApp};
 use std::path::PathBuf;
@@ -29,6 +29,8 @@ pub enum FileOpRequest {
         paths: Vec<PathBuf>,
         permanent: bool,
     },
+    Restore(Vec<RecycledItem>),
+    EmptyRecycleBin,
     CreateFolder {
         dir: PathBuf,
     },
@@ -57,6 +59,7 @@ pub struct Places {
     pub quick: Vec<QuickItem>,
     pub clouds: Vec<CloudFolder>,
     pub new_types: Vec<NewItemType>,
+    pub bin_has_items: bool,
 }
 
 #[derive(Debug)]

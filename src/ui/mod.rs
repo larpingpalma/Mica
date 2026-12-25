@@ -117,6 +117,8 @@ impl Cx<'_> {
             shell_image::THIS_PC
         } else if places::is_network(path) {
             shell_image::NETWORK
+        } else if places::is_recycle_bin(path) {
+            ImageSource::RecycleBin(self.places.bin_has_items)
         } else if let Some(cloud) = self.places.clouds.iter().find(|c| c.path == path) {
             cloud.icon.clone()
         } else {

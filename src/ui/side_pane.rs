@@ -11,6 +11,7 @@ use crate::ui::Cx;
 use crate::ui::icons::Icon;
 use crate::ui::status_bar::plural;
 use crate::ui::widgets::{describe, elide, icon_button, interact, text_in_rect, text_width};
+use crate::windows::file_operations::RecycledItem;
 use crate::windows::format::{byte_size, date_time};
 use egui::{
     Align, Align2, CornerRadius, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
@@ -99,7 +100,7 @@ fn show_details(ui: &mut Ui, cx: &mut Cx, tab: &TabState) {
                     }
                     fact_rows(ui, cx, &rows);
                     let paths = tab.selected_paths();
-                    if pane_button(ui, cx, Icon::Share, "Share") {
+                    if !tab.is_recycle_bin() && pane_button(ui, cx, Icon::Share, "Share") {
                         cx.act(AppAction::Share);
                     }
                     if pane_button(ui, cx, Icon::PROPERTIES, "Properties") {
@@ -165,17 +166,29 @@ fn paragraph(ui: &mut Ui, cx: &Cx, text: &str) {
 
 fn file_facts(ui: &mut Ui, cx: &mut Cx, entry: &FileEntry) {
     title(ui, cx, entry.display_name(cx.settings.show_extensions));
-    if pane_button(ui, cx, Icon::Share, "Share") {
+    if let Some(recycled) = &entry.recycled {
+        if pane_button(ui, cx, Icon::UNDO, "Restore") {
+            cx.act(AppAction::Restore(vec![RecycledItem {
+                original: recycled.original.clone(),
+                stored: entry.path.clone(),
+            }]));
+        }
+    } else if pane_button(ui, cx, Icon::Share, "Share") {
         cx.act(AppAction::Share);
     }
     ui.add_space(8.0);
     title(ui, cx, "Details");
     let mut rows = vec![("Type", entry.file_type.to_string())];
-    if !entry.is_dir {
+    if !entry.is_dir || entry.recycled.is_some() {
         rows.push(("Size", entry.size_str.clone()));
     }
-    let folder = entry.path.parent().unwrap_or(Path::new(""));
-    rows.push(("File location", folder.display().to_string()));
+    if let Some(recycled) = &entry.recycled {
+        rows.push(("Original location", recycled.folder.clone()));
+        rows.push(("Date deleted", recycled.deleted_str.clone()));
+    } else {
+        let folder = entry.path.parent().unwrap_or(Path::new(""));
+        rows.push(("File location", folder.display().to_string()));
+    }
     rows.push(("Date modified", entry.modified_str.clone()));
     rows.push(("Date created", date_time(entry.created)));
     fact_rows(ui, cx, &rows);

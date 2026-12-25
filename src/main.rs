@@ -1,4 +1,5 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Without this, Windows opens a terminal next to the window.
+#![windows_subsystem = "windows"]
 
 mod app;
 mod background;

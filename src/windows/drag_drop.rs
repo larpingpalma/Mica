@@ -6,6 +6,7 @@
 use super::clipboard::hdrop_paths;
 use super::com::{data_object, same_path, shell_item, wide};
 use super::window;
+use crate::filesystem::places;
 use egui::Rect;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -155,6 +156,10 @@ pub fn choose_effect(
     shift: bool,
     alt: bool,
 ) -> Option<DropKind> {
+    // Dropping on the Recycle Bin deletes, whatever keys are held down.
+    if places::is_recycle_bin(dest) {
+        return Some(DropKind::Move);
+    }
     // A folder cannot go into itself.
     if paths.iter().any(|p| {
         same_path(p, dest)
@@ -320,7 +325,7 @@ impl Target {
                     keys.0 & MK_SHIFT.0 != 0,
                     alt,
                 )
-            } else if has_virtual_files {
+            } else if has_virtual_files && !places::is_recycle_bin(&dir) {
                 Some(DropKind::Copy)
             } else {
                 None

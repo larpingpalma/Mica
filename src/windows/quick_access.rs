@@ -1,11 +1,11 @@
 //! Quick access (Home) and cloud folders, shared with File Explorer.
 
-use super::com::{item_name, item_path, same_path, shell_item, wide};
+use super::com::{item_name, item_path, same_path, shell_item, system_time, wide};
 use super::native_menu;
 use super::registry;
 use super::shell_image::ImageSource;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::SystemServices::{SFGAO_FOLDER, SFGAO_STREAM};
@@ -64,9 +64,7 @@ fn property_key(name: &str) -> Option<PROPERTYKEY> {
 
 fn read_time(item: &IShellItem2, key: Option<&PROPERTYKEY>) -> Option<SystemTime> {
     let ft = unsafe { item.GetFileTime(key?).ok()? };
-    let ticks = (u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime);
-    let since_1970 = ticks.checked_sub(116_444_736_000_000_000)?;
-    Some(UNIX_EPOCH + Duration::from_nanos(since_1970 * 100))
+    system_time((u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime))
 }
 
 /// Pinned and frequent folders, then recent and favourite files.

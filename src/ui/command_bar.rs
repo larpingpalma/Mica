@@ -75,30 +75,70 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, tab: &TabState, undo: &UndoLabels) {
     // Buttons that have no room are in the "…" menu instead.
     let details_width = 96.0;
     let fits = |x: f32, width: f32| x + width < bar.right() - details_width - 60.0;
-    let commands = [
-        (Icon::Cut, "Cut (Ctrl+X)", has_selection, AppAction::Cut),
-        (Icon::Copy, "Copy (Ctrl+C)", has_selection, AppAction::Copy),
-        (
-            Icon::Paste,
-            "Paste (Ctrl+V)",
-            is_folder && cx.clipboard_has_files,
-            AppAction::Paste,
-        ),
-        (
-            Icon::Rename,
-            "Rename (F2)",
-            has_selection,
-            AppAction::StartRename,
-        ),
-        (Icon::Share, "Share", has_selection, AppAction::Share),
-        (
-            Icon::Delete,
-            "Delete (Delete)",
-            has_selection,
-            AppAction::Delete { permanent: false },
-        ),
-    ];
+    let commands = if tab.is_recycle_bin() {
+        Vec::new()
+    } else {
+        vec![
+            (Icon::Cut, "Cut (Ctrl+X)", has_selection, AppAction::Cut),
+            (Icon::Copy, "Copy (Ctrl+C)", has_selection, AppAction::Copy),
+            (
+                Icon::Paste,
+                "Paste (Ctrl+V)",
+                is_folder && cx.clipboard_has_files,
+                AppAction::Paste,
+            ),
+            (
+                Icon::Rename,
+                "Rename (F2)",
+                has_selection,
+                AppAction::StartRename,
+            ),
+            (Icon::Share, "Share", has_selection, AppAction::Share),
+            (
+                Icon::Delete,
+                "Delete (Delete)",
+                has_selection,
+                AppAction::Delete { permanent: false },
+            ),
+        ]
+    };
     let mut hidden = Vec::new();
+    if tab.is_recycle_bin() {
+        let any = !tab.entries.is_empty();
+        let restore = if has_selection {
+            "Restore selected items"
+        } else {
+            "Restore all items"
+        };
+        let delete = AppAction::Delete { permanent: true };
+        for (icon, label, enabled, action) in [
+            (
+                Icon::RECYCLE_BIN,
+                "Empty Recycle Bin",
+                any,
+                AppAction::EmptyRecycleBin,
+            ),
+            (Icon::UNDO, restore, any, AppAction::Restore(Vec::new())),
+            (Icon::Delete, "Delete", has_selection, delete),
+        ] {
+            let width = text_width(ui.painter(), label, regular(TEXT)) + 46.0;
+            // Only looked up when it is needed, because there may be thousands of items.
+            let complete = |action| match action {
+                AppAction::Restore(_) => AppAction::Restore(tab.items_to_restore()),
+                action => action,
+            };
+            if !fits(x, width) {
+                hidden.push((icon, label, enabled, action));
+                continue;
+            }
+            let rect = Rect::from_min_size(pos2(x, top), vec2(width, 32.0));
+            if labelled_button(ui, rect, icon, label, false, enabled, cx).clicked() {
+                cx.act(complete(action));
+            }
+            x = rect.right() + 6.0;
+        }
+        x += 4.0;
+    }
     for (icon, label, enabled, action) in commands {
         if !fits(x, 40.0) {
             hidden.push((icon, label, enabled, action));
@@ -120,7 +160,8 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, tab: &TabState, undo: &UndoLabels) {
     }
     x += 5.0;
 
-    let is_list = !places::is_virtual(&tab.path) || tab.search_query.is_some();
+    let is_list =
+        !places::is_virtual(&tab.path) || tab.is_recycle_bin() || tab.search_query.is_some();
     let sort_fits = fits(x, 82.0);
     if sort_fits {
         let rect = Rect::from_min_size(pos2(x, top), vec2(82.0, 32.0));
@@ -255,7 +296,7 @@ pub fn new_items(
 
 pub fn sort_items(ui: &mut Ui, menu: &mut Menu, tab: &TabState, actions: &mut Vec<AppAction>) {
     menu.check_column = true;
-    for column in SortColumn::ALL {
+    for &column in SortColumn::all_in(&tab.path) {
         if Item::new(column.label())
             .radio(tab.sort.column == column)
             .clicked(ui, menu)
@@ -369,7 +410,10 @@ fn more_menu(
                 .enabled(*enabled)
                 .clicked(ui, menu)
             {
-                actions.push(action.clone());
+                actions.push(match action {
+                    AppAction::Restore(_) => AppAction::Restore(tab.items_to_restore()),
+                    action => action.clone(),
+                });
             }
         }
         if show_sort {
@@ -442,7 +486,7 @@ fn more_menu(
         if Item::new("Copy path")
             .icon(Icon::COPY_PATH)
             .shortcut("Ctrl+Shift+C")
-            .enabled(!properties.is_empty())
+            .enabled(!properties.is_empty() && !tab.is_recycle_bin())
             .clicked(ui, menu)
         {
             actions.push(AppAction::CopyPath(properties.clone()));
@@ -451,7 +495,7 @@ fn more_menu(
             .icon(Icon::RECYCLE_BIN)
             .clicked(ui, menu)
         {
-            actions.push(AppAction::OpenRecycleBin);
+            actions.push(AppAction::Navigate(places::recycle_bin()));
         }
         if Item::new("Properties")
             .icon(Icon::PROPERTIES)
