@@ -2,6 +2,9 @@
 name = "mica"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-only"
+description = "Native, frosted-glass file explorer for Windows 11"
+repository = "https://github.com/larpingpalma/Mica"
 
 [dependencies]
 crossbeam-channel = "0.5.17"
