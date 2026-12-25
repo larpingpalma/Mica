@@ -4,11 +4,13 @@ use crate::filesystem::navigation::folder_display_name;
 use crate::filesystem::places;
 use crate::theme::fonts::regular;
 use crate::theme::metrics::{CONTROL_RADIUS, SIDEBAR_COMPACT_ROW_HEIGHT, SIDEBAR_ROW_HEIGHT, TEXT};
+use crate::theme::motion;
 use crate::ui::Cx;
 use crate::ui::icons::{Icon, chevron};
 use crate::ui::widgets::{describe_selected, divider_h, interact, text_in_rect};
+use egui::collapsing_header::CollapsingState;
 use egui::{
-    Align, Color32, CornerRadius, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+    Align, CornerRadius, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use std::path::{Path, PathBuf};
 
@@ -147,9 +149,26 @@ fn show_tree(
         section,
     };
     show_row(ui, cx, selected, &row);
-    if !can_expand || !cx.state.expanded.contains(path) || depth > 24 {
+    if !can_expand || depth > 24 {
         return;
     }
+    let is_open = cx.state.expanded.contains(path);
+    let id = ui.scope_id().with((section, path, "folders"));
+    let mut body = CollapsingState::load_with_default_open(ui.ctx(), id, is_open);
+    body.set_open(is_open);
+    body.show_body_unindented(ui, |ui| {
+        show_subfolders(ui, cx, selected, section, path, depth);
+    });
+}
+
+fn show_subfolders(
+    ui: &mut Ui,
+    cx: &mut Cx,
+    selected: &mut Selected,
+    section: &'static str,
+    path: &Path,
+    depth: usize,
+) {
     let children: Vec<(PathBuf, String)> = if places::is_this_pc(path) {
         let drives = cx.places.drives.iter();
         drives.map(|d| (d.path.clone(), d.name.clone())).collect()
@@ -192,12 +211,8 @@ fn show_row(ui: &mut Ui, cx: &mut Cx, selected: &mut Selected, row: &Row) {
         pos2(rect.left() + 5.0, rect.top() + 1.0),
         pos2(rect.right() - 5.0, rect.bottom() - 1.0),
     );
-    let fill = match (is_selected, response.hovered()) {
-        (true, true) => colors.selected_hover,
-        (true, false) => colors.selected,
-        (false, true) => colors.hover,
-        (false, false) => Color32::TRANSPARENT,
-    };
+    let hover = motion::hover(ui.ctx(), response.id, response.hovered());
+    let fill = colors.row_fill(is_selected, hover);
     ui.painter().rect_filled(pill, CONTROL_RADIUS, fill);
     if cx.is_drop_target(row.path) {
         ui.painter().rect(
@@ -215,7 +230,8 @@ fn show_row(ui: &mut Ui, cx: &mut Cx, selected: &mut Selected, row: &Row) {
         let arrow = interact(ui, area, (id, "arrow"), Sense::click());
         let label = if is_open { "Collapse" } else { "Expand" };
         crate::ui::widgets::describe(&arrow, Role::Button, true, &format!("{label} {}", row.name));
-        chevron(ui.painter(), area.center(), 10.0, is_open, colors.text);
+        let turn = motion::openness(ui.ctx(), arrow.id, is_open);
+        chevron(ui.painter(), area.center(), 10.0, turn, colors.text);
         if arrow.clicked() {
             if is_open {
                 cx.state.expanded.remove(row.path);

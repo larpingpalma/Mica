@@ -7,6 +7,7 @@ use crate::filesystem::metadata::{FileEntry, ViewMode};
 use crate::filesystem::places;
 use crate::theme::fonts::regular;
 use crate::theme::metrics::{COMPACT_ROW_HEIGHT, HEADER_HEIGHT, ROW_HEIGHT, TEXT};
+use crate::theme::motion;
 use crate::ui::details_view::{self, Column};
 use crate::ui::widgets::{describe_selected, elide, interact, push_button, was_pressed};
 use crate::ui::{Cx, grid_view, home_view, rename, this_pc_view};
@@ -33,6 +34,15 @@ pub struct Marquee {
     origin: Vec2,
     /// What was already selected and stays selected.
     base: HashSet<PathBuf>,
+}
+
+/// What the main area is showing.
+#[derive(PartialEq)]
+pub struct Shown {
+    tab: TabId,
+    path: PathBuf,
+    searching: bool,
+    view_mode: ViewMode,
 }
 
 /// Where the items are. All positions are relative to the scrolled content.
@@ -217,7 +227,8 @@ fn longest_name(ui: &Ui, cx: &Cx, entries: &[FileEntry], size: f32) -> f32 {
 #[derive(Clone, Copy, Default)]
 pub struct ItemState {
     pub selected: bool,
-    pub hovered: bool,
+    /// How much the highlight under the mouse shows, from 0 to 1.
+    pub hover: f32,
     pub focused: bool,
     pub drop_target: bool,
     pub dimmed: bool,
@@ -238,6 +249,32 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, tab: &mut TabState) {
     ui.painter()
         .rect_filled(area, CornerRadius::ZERO, cx.colors.content_bg);
 
+    let amount = arrival(ui, cx, tab);
+    motion::settle(ui, amount, vec2(0.0, 8.0), |ui| show_content(ui, cx, tab));
+}
+
+/// How much of the content is there already, from 0 to 1. A folder that was just opened fades
+/// in, but nothing moves when files in it change.
+fn arrival(ui: &Ui, cx: &mut Cx, tab: &TabState) -> f32 {
+    let shown = Shown {
+        tab: tab.id,
+        path: tab.path.clone(),
+        searching: tab.search_query.is_some(),
+        view_mode: tab.view_mode,
+    };
+    let is_waiting = tab.loading && tab.entries.is_empty();
+    let now = ui.input(|i| i.time);
+    let since = match &mut cx.state.shown {
+        Some((old, since)) if *old == shown => since,
+        other => &mut other.insert((shown, None)).1,
+    };
+    if since.is_none() && !is_waiting {
+        *since = Some(now);
+    }
+    since.map_or(1.0, |since| motion::arrival(ui.ctx(), since))
+}
+
+fn show_content(ui: &mut Ui, cx: &mut Cx, tab: &mut TabState) {
     if let Some(error) = tab.error.clone() {
         show_error(ui, cx, &error);
         return;
@@ -391,7 +428,11 @@ fn show_items(
         }
         let state = ItemState {
             selected,
-            hovered: response.hovered() && cx.state.marquee.is_none(),
+            hover: motion::hover(
+                ui.ctx(),
+                response.id,
+                response.hovered() && cx.state.marquee.is_none(),
+            ),
             focused: cx.show_focus && tab.focus.as_ref() == Some(&entry.path),
             drop_target: entry.is_dir && cx.is_drop_target(&entry.path),
             dimmed: entry.is_hidden() || cx.cut.contains(&entry.path),

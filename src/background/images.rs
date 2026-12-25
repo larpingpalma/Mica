@@ -1,6 +1,7 @@
 //! Loads shell icons and thumbnails on background threads and keeps them as textures.
 
 use crate::filesystem::metadata::FileEntry;
+use crate::theme::motion;
 use crate::windows::com::ComApartment;
 use crate::windows::shell_image::{self, ImageSource};
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -35,8 +36,15 @@ enum Outcome {
 
 enum Slot {
     Pending,
-    Ready(TextureHandle),
+    /// The picture, and since when it is on screen.
+    Ready(TextureHandle, Option<f64>),
     Missing,
+}
+
+/// Where an image went, and how much of it is there already, from 0 to 1.
+struct Painted {
+    rect: Rect,
+    amount: f32,
 }
 
 #[derive(Default)]
@@ -85,14 +93,17 @@ impl ImageCache {
                 Outcome::Loaded(None) => Slot::Missing,
                 Outcome::Loaded(Some(image)) => {
                     self.bytes += image.width() * image.height() * 4;
-                    Slot::Ready(ctx.load_texture("shell", image, TextureOptions::LINEAR))
+                    Slot::Ready(
+                        ctx.load_texture("shell", image, TextureOptions::LINEAR),
+                        None,
+                    )
                 }
             };
             self.slots.put(key, slot);
         }
         while self.bytes > MAX_TEXTURE_BYTES {
             match self.slots.pop_lru() {
-                Some((_, Slot::Ready(t))) => {
+                Some((_, Slot::Ready(t, _))) => {
                     self.bytes = self
                         .bytes
                         .saturating_sub(t.resolution()[0] * t.resolution()[1] * 4);
@@ -109,7 +120,7 @@ impl ImageCache {
         self.bytes = 0;
     }
 
-    fn get(&mut self, key: ImageKey, sample: &Path) -> Option<&TextureHandle> {
+    fn get(&mut self, key: ImageKey, sample: &Path, now: f64) -> Option<(&TextureHandle, f64)> {
         if !self.slots.contains(&key) {
             self.slots.put(key.clone(), Slot::Pending);
             if let Ok(mut jobs) = self.queue.jobs.lock() {
@@ -124,8 +135,8 @@ impl ImageCache {
             }
             self.queue.wake.notify_one();
         }
-        match self.slots.get(&key) {
-            Some(Slot::Ready(texture)) => Some(texture),
+        match self.slots.get_mut(&key) {
+            Some(Slot::Ready(texture, since)) => Some((texture, *since.get_or_insert(now))),
             _ => None,
         }
     }
@@ -137,9 +148,17 @@ impl ImageCache {
         key: ImageKey,
         sample: &Path,
         tint: Color32,
-    ) -> Option<Rect> {
+    ) -> Option<Painted> {
         let ppp = painter.pixels_per_point();
-        let texture = self.get(key, sample)?;
+        let ctx = painter.ctx();
+        let is_thumbnail = key.thumbnail;
+        let (texture, since) = self.get(key, sample, ctx.input(|i| i.time))?;
+        let amount = motion::arrival(ctx, since);
+        let opacity = if is_thumbnail {
+            (2.0 * amount).min(1.0)
+        } else {
+            amount
+        };
         let px = vec2(
             texture.resolution()[0] as f32,
             texture.resolution()[1] as f32,
@@ -153,9 +172,12 @@ impl ImageCache {
             texture.id(),
             target,
             Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)),
-            tint,
+            tint.gamma_multiply(opacity),
         );
-        Some(target)
+        Some(Painted {
+            rect: target,
+            amount,
+        })
     }
 
     /// Paint a shell image that is not tied to a directory entry.
@@ -191,6 +213,7 @@ impl ImageCache {
         };
         let px = pixels(painter, rect);
         let mut painted = None;
+        let mut rest = tint;
         if thumbnail {
             let key = ImageKey {
                 source: ImageSource::Item(entry.path.clone(), entry.stamp()),
@@ -198,14 +221,18 @@ impl ImageCache {
                 thumbnail: true,
             };
             painted = self.paint(painter, rect, key, &entry.path, tint);
+            // The icon only goes once the thumbnail covers it. Otherwise both look pale halfway.
+            let amount = painted.as_ref().map_or(0.0, |p| p.amount);
+            rest = tint.gamma_multiply((2.0 - 2.0 * amount).min(1.0));
         }
-        if painted.is_none() {
+        if rest != Color32::TRANSPARENT {
             let key = ImageKey {
                 source: entry.icon_source(),
                 px,
                 thumbnail: false,
             };
-            painted = self.paint(painter, rect, key, &entry.path, tint);
+            let icon = self.paint(painter, rect, key, &entry.path, rest);
+            painted = painted.or(icon);
         }
         if painted.is_some() && entry.is_shortcut() {
             let overlay = ImageKey {
@@ -220,14 +247,14 @@ impl ImageCache {
             );
             self.paint(painter, corner, overlay, Path::new(""), tint);
         }
-        painted
+        painted.map(|p| p.rect)
     }
 }
 
 fn pixels(painter: &Painter, rect: Rect) -> u32 {
     (rect.width().min(rect.height()) * painter.pixels_per_point())
         .round()
-        .clamp(16.0, 512.0) as u32
+        .clamp(16.0, 1024.0) as u32
 }
 
 fn worker(queue: &Queue, results: &Sender<(ImageKey, Outcome)>, ctx: &Context) {

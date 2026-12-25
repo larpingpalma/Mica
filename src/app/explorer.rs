@@ -15,7 +15,7 @@ use crate::theme::metrics::{
     COMMANDBAR_HEIGHT, MAX_PREVIEW_WIDTH, MAX_SIDEBAR_WIDTH, MIN_PREVIEW_WIDTH, MIN_SIDEBAR_WIDTH,
     NAVBAR_HEIGHT, STATUSBAR_HEIGHT, TITLEBAR_HEIGHT,
 };
-use crate::theme::{ThemeColors, apply_theme, fonts};
+use crate::theme::{ThemeColors, apply_theme, fonts, motion};
 use crate::ui::command_bar::{self, UndoLabels};
 use crate::ui::widgets::{divider_v, interact};
 use crate::ui::{
@@ -647,9 +647,11 @@ impl MicaExplorerApp {
             area(ui, side, "sidebar", |ui| sidebar::show(ui, cx, tab));
         }
         area(ui, list, "files", |ui| file_view::show(ui, cx, tab));
+        let pane_open =
+            motion::openness(ui.ctx(), egui::Id::unique("side-pane"), pane.width() > 0.0);
         if pane.width() > 0.0 {
             area(ui, pane, "side-pane", |ui| {
-                side_pane::show(ui, cx, tab, mode);
+                side_pane::show(ui, cx, tab, mode, pane_open);
             });
         }
         area(ui, status, "status", |ui| status_bar::show(ui, cx, tab));

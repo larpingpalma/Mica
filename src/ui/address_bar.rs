@@ -4,6 +4,7 @@ use crate::filesystem::navigation::{BreadcrumbSegment, build_breadcrumbs, folder
 use crate::filesystem::places;
 use crate::theme::fonts::regular;
 use crate::theme::metrics::TEXT_ADDRESS;
+use crate::theme::motion;
 use crate::ui::Cx;
 use crate::ui::icons::Icon;
 use crate::ui::menu::{self, Item};
@@ -36,7 +37,7 @@ fn show_breadcrumbs(ui: &mut Ui, cx: &mut Cx, tab: &mut TabState, rect: Rect) {
     let colors = cx.colors;
     let background = interact(ui, rect, "address", Sense::click());
     describe(&background, Role::Button, true, "Address bar");
-    paint_field(ui, rect, false, background.hovered(), cx);
+    paint_field(ui, rect, "address-field", false, background.hovered(), cx);
     let mut edit = background.clicked();
 
     let painter = ui.painter().with_clip_rect(rect);
@@ -193,7 +194,8 @@ fn chevron(
     let popup = Popup::menu(&response).at_position(below(ui, area));
     let is_open = popup.is_open();
     paint_button_fill(painter, area, &response, &cx.colors);
-    crate::ui::icons::chevron(painter, area.center(), 10.0, is_open, cx.colors.text);
+    let turn = motion::openness(ui.ctx(), response.id, is_open);
+    crate::ui::icons::chevron(painter, area.center(), 10.0, turn, cx.colors.text);
     if !is_open {
         return;
     }
@@ -251,7 +253,7 @@ fn show_editor(ui: &mut Ui, cx: &mut Cx, tab: &mut TabState, rect: Rect) {
     let Some(editor) = &mut tab.address else {
         return;
     };
-    paint_field(ui, rect, true, true, cx);
+    paint_field(ui, rect, "address-field", true, true, cx);
 
     // Take the arrow keys before the text field uses them to move the cursor.
     let count = editor.suggestions.len();

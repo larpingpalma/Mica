@@ -6,6 +6,7 @@ use crate::theme::ThemeColors;
 use crate::theme::colors::CLOSE_RED;
 use crate::theme::fonts::regular;
 use crate::theme::metrics::{TAB_MAX_WIDTH, TAB_MIN_WIDTH, TAB_RADIUS, TEXT, WINDOW_CONTROL_WIDTH};
+use crate::theme::motion;
 use crate::ui::Cx;
 use crate::ui::icons::Icon;
 use crate::ui::widgets::{describe, describe_selected, divider_v, icon_button, text_in_rect};
@@ -32,23 +33,31 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, tabs: &[TabState], active: TabId, hwnd: is
     let width = (space / tabs.len() as f32)
         .clamp(24.0, TAB_MAX_WIDTH)
         .floor();
-    let tab_rect = |index: usize| {
+    let place = |index: f32| {
         Rect::from_min_max(
             pos2(
-                bar.left() + TABS_LEFT + index as f32 * width,
+                (bar.left() + TABS_LEFT + index * width).round(),
                 bar.top() + TAB_TOP,
             ),
             pos2(
-                bar.left() + TABS_LEFT + (index + 1) as f32 * width,
+                (bar.left() + TABS_LEFT + (index + 1.0) * width).round(),
                 bar.bottom(),
             ),
         )
     };
+    // When a tab closes or changes places, the others glide to where they belong.
+    let shown: Vec<Rect> = (0_u8..)
+        .zip(tabs)
+        .map(|(index, tab)| {
+            let id = ui.scope_id().with(("tab", tab.id));
+            place(motion::glide(ui.ctx(), id, f32::from(index)))
+        })
+        .collect();
     let active_index = tabs.iter().position(|t| t.id == active).unwrap_or(0);
     paint_shade(
         ui.painter(),
         bar,
-        tab_rect(active_index),
+        shown[active_index],
         cx.colors.titlebar_shade,
     );
 
@@ -57,17 +66,17 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, tabs: &[TabState], active: TabId, hwnd: is
     ui.set_clip_rect(clip.intersect(old_clip));
     let mut hovered_tab = None;
     for (index, tab) in tabs.iter().enumerate() {
-        let rect = tab_rect(index);
-        if show_tab(ui, cx, tab, index, rect, index == active_index) {
+        let rect = shown[index];
+        let slot = place(index as f32);
+        if show_tab(ui, cx, tab, index, rect, slot, index == active_index) {
             hovered_tab = Some(index);
         }
         spring_open(ui, cx, tab, rect, index == active_index);
     }
     // Thin lines separate tabs, except next to the active or hovered one.
-    for index in 0..tabs.len() {
+    for (index, rect) in shown.iter().enumerate() {
         let is_special = |i: usize| i == active_index || Some(i) == hovered_tab;
         if !is_special(index) && !(index + 1 < tabs.len() && is_special(index + 1)) {
-            let rect = tab_rect(index);
             divider_v(
                 ui.painter(),
                 rect.right(),
@@ -77,7 +86,9 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, tabs: &[TabState], active: TabId, hwnd: is
         }
     }
 
-    let tabs_right = tab_rect(tabs.len()).left();
+    // Next to the last tab, also while that one is still on its way.
+    let end = place(tabs.len() as f32).left();
+    let tabs_right = shown.last().map_or(end, |tab| tab.right().max(end));
     let add_rect = Rect::from_min_size(pos2(tabs_right + 8.0, bar.top() + 12.0), vec2(32.0, 24.0));
     let add = icon_button(
         ui,
@@ -105,13 +116,15 @@ pub fn show(ui: &mut Ui, cx: &mut Cx, tabs: &[TabState], active: TabId, hwnd: is
     window::publish_title_bar(ui.ctx(), &caption, buttons);
 }
 
-/// Returns whether the pointer is over the tab.
+/// `rect` is where the tab is on screen, and `slot` where it belongs. Returns whether the
+/// pointer is over the tab.
 fn show_tab(
     ui: &mut Ui,
     cx: &mut Cx,
     tab: &TabState,
     index: usize,
     rect: Rect,
+    slot: Rect,
     is_active: bool,
 ) -> bool {
     let colors = cx.colors;
@@ -120,14 +133,16 @@ fn show_tab(
     let response = ui.interact(rect, id, Sense::click_and_drag());
     describe_selected(&response, Role::Tab, is_active, &title);
 
-    if !is_active && response.hovered() {
+    let hover = motion::hover(ui.ctx(), id, response.hovered());
+    if !is_active {
         let radius = CornerRadius {
             nw: TAB_RADIUS,
             ne: TAB_RADIUS,
             sw: 0,
             se: 0,
         };
-        ui.painter().rect_filled(rect, radius, colors.hover);
+        ui.painter()
+            .rect_filled(rect, radius, colors.row_fill(false, hover));
     }
 
     let is_narrow = rect.width() < TAB_MIN_WIDTH;
@@ -213,12 +228,12 @@ fn show_tab(
     if response.dragged()
         && let Some(pointer) = response.interact_pointer_pos()
     {
-        if pointer.x < rect.left() && index > 0 {
+        if pointer.x < slot.left() && index > 0 {
             cx.act(AppAction::ReorderTab {
                 from: index,
                 to: index - 1,
             });
-        } else if pointer.x > rect.right() {
+        } else if pointer.x > slot.right() {
             cx.act(AppAction::ReorderTab {
                 from: index,
                 to: index + 1,
@@ -334,16 +349,17 @@ fn window_buttons(ui: &Ui, bar: Rect, colors: &ThemeColors, hwnd: isize) -> [Rec
         let is_hovered = hovered == Some(button);
         let is_pressed = is_hovered && pressed == Some(button);
         let is_close = button == CaptionButton::Close;
-        let fill = match (is_close, is_pressed, is_hovered) {
-            (true, true, _) => CLOSE_RED.gamma_multiply(0.9),
-            (true, _, true) => CLOSE_RED,
-            (false, true, _) => colors.pressed,
-            (false, _, true) => colors.hover,
-            _ => Color32::TRANSPARENT,
+        let fill = match (is_close, is_pressed) {
+            (true, true) => CLOSE_RED.gamma_multiply(0.9),
+            (true, false) => CLOSE_RED,
+            (false, true) => colors.pressed,
+            (false, false) => colors.hover,
         };
+        let hover = motion::hover(ui.ctx(), response.id, is_hovered);
+        let fill = motion::mix(Color32::TRANSPARENT, fill, hover);
         ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
-        let glyph = if is_close && is_hovered {
-            Color32::WHITE
+        let glyph = if is_close {
+            motion::mix(colors.text, Color32::WHITE, hover)
         } else {
             colors.text
         };

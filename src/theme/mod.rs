@@ -1,9 +1,11 @@
 pub mod colors;
 pub mod fonts;
 pub mod metrics;
+pub mod motion;
 
 pub use colors::{ThemeColors, ThemeMode};
 
+use crate::windows::window::animations_enabled;
 use egui::{Color32, Context, CornerRadius, Shadow, Stroke, Visuals};
 
 pub fn apply_theme(ctx: &Context, colors: &ThemeColors) {
@@ -53,7 +55,11 @@ pub fn apply_theme(ctx: &Context, colors: &ThemeColors) {
     ctx.set_visuals_of(theme, visuals);
 
     let mut style = (*ctx.style_of(theme)).clone();
-    style.animation_time = 0.1;
+    style.animation_time = if animations_enabled() {
+        motion::STANDARD
+    } else {
+        0.0
+    };
     style.interaction.tooltip_delay = 0.5;
     style.interaction.selectable_labels = false;
     let spacing = &mut style.spacing;

@@ -648,3 +648,31 @@ fn app_icon_assets_are_written() {
     let ico = std::fs::metadata(assets.join("mica.ico")).expect("ico");
     assert!(ico.len() > 1000, "expected an icon with several sizes");
 }
+
+#[test]
+fn icons_have_soft_edges() {
+    use crate::windows::shell_image::{THIS_PC, is_straight, load};
+    // Half transparent orange, before and after multiplying.
+    assert!(is_straight(&[0, 0, 0, 0, 255, 128, 0, 128]));
+    assert!(!is_straight(&[0, 0, 0, 0, 128, 64, 0, 128]));
+
+    let _com = crate::windows::com::ComApartment::new();
+    for px in [16, 20, 32, 48, 96, 256] {
+        let image = load(&THIS_PC, Path::new(""), px, false).expect("icon");
+        assert_eq!(image.resolution(), [px as usize; 2]);
+        // Anything brighter than its opacity would shine through as a hard edge.
+        let is_wrong = |c: &egui::Color32| c.r().max(c.g()).max(c.b()) > c.a();
+        assert_eq!(image.pixels().iter().filter(|c| is_wrong(c)).count(), 0);
+        assert!(image.pixels().iter().any(|c| (1..255).contains(&c.a())));
+    }
+}
+
+#[test]
+fn motion_starts_fast_and_ends() {
+    use crate::theme::motion::ease;
+    assert_eq!(ease(0.0, 0.2), 0.0);
+    assert!(ease(0.1, 0.2) > 0.8);
+    assert_eq!(ease(0.2, 0.2), 1.0);
+    // Without animation effects everything is there at once.
+    assert_eq!(ease(0.0, 0.0), 1.0);
+}

@@ -98,6 +98,24 @@ pub fn set_keep_glass_active(keep: bool) {
 }
 
 /// Ask for a new frame, from any thread.
+/// Whether "Animation effects" is turned on in the settings of Windows.
+pub fn animations_enabled() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+    use windows::core::BOOL;
+    let mut on = BOOL(1);
+    let _ = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut on).cast()),
+            Default::default(),
+        )
+    };
+    on.as_bool()
+}
+
 pub fn request_repaint() {
     if let Some(ctx) = REPAINT.get() {
         ctx.request_repaint();

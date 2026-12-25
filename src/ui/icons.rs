@@ -3,6 +3,7 @@
 
 use crate::theme::ThemeColors;
 use crate::theme::fonts::icon_font;
+use egui::epaint::TextShape;
 use egui::epaint::{CornerRadius, QuadraticBezierShape, StrokeKind};
 use egui::{Align2, Color32, Painter, Pos2, Rect, Stroke, pos2, vec2};
 
@@ -72,7 +73,8 @@ impl Icon {
     pub const RECYCLE_BIN: Self = Self::Glyph('\u{E74D}');
     pub const EXPLORER: Self = Self::Glyph('\u{EC50}');
 
-    /// Paint centred in `rect`. Glyphs are `size` points tall, drawn icons `size` + 2.
+    /// Paint centred in `rect`. Glyphs are `size` points tall, and sharpest at 16. Drawn icons
+    /// always are 16, so their lines fall on whole pixels.
     pub fn paint(self, painter: &Painter, rect: Rect, size: f32, colors: &ThemeColors, on: bool) {
         let (fg, accent) = if on {
             (colors.text, colors.accent)
@@ -101,7 +103,7 @@ impl Icon {
             return;
         }
         let ppp = painter.pixels_per_point();
-        let side = ((size + 2.0) * ppp).round() / ppp;
+        let side = (16.0 * ppp).round() / ppp;
         let corner = ((rect.center() - vec2(side, side) / 2.0).to_vec2() * ppp).round() / ppp;
         let pen = Pen {
             painter,
@@ -116,9 +118,10 @@ impl Icon {
         match self {
             Self::Glyph(_) => {}
             Self::New => {
-                pen.circle((8.0, 8.0), 7.0, fg);
-                pen.path(&[(8.0, 4.7), (8.0, 11.3)], accent);
-                pen.path(&[(4.7, 8.0), (11.3, 8.0)], accent);
+                // Lines are sharpest in the middle of a pixel.
+                pen.circle((7.5, 7.5), 7.0, fg);
+                pen.path(&[(7.5, 4.0), (7.5, 11.0)], accent);
+                pen.path(&[(4.0, 7.5), (11.0, 7.5)], accent);
             }
             Self::Cut => {
                 pen.path(&[(5.4, 10.6), (11.2, 1.5)], fg);
@@ -361,8 +364,20 @@ impl Pen<'_> {
 }
 
 /// The arrow beside menus, folders in the sidebar and folders in the address bar.
-pub fn chevron(painter: &Painter, center: Pos2, size: f32, open: bool, color: Color32) {
-    let icon = if open {
+/// It points to the right at 0 and down at 1.
+pub fn chevron(painter: &Painter, center: Pos2, size: f32, open: f32, color: Color32) {
+    if open > 0.0
+        && open < 1.0
+        && let Icon::Glyph(glyph) = Icon::CHEVRON_RIGHT
+    {
+        let galley = painter.layout_no_wrap(glyph.to_string(), icon_font(size), color);
+        let corner = center - galley.size() / 2.0;
+        let angle = open * std::f32::consts::FRAC_PI_2;
+        let text = TextShape::new(corner, galley, color);
+        painter.add(text.with_angle_and_anchor(angle, Align2::CENTER_CENTER));
+        return;
+    }
+    let icon = if open > 0.0 {
         Icon::CHEVRON_DOWN
     } else {
         Icon::CHEVRON_RIGHT

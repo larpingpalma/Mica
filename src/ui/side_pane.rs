@@ -7,6 +7,7 @@ use crate::filesystem::metadata::FileEntry;
 use crate::filesystem::places;
 use crate::theme::fonts::{regular, semibold};
 use crate::theme::metrics::{CONTROL_RADIUS, TEXT};
+use crate::theme::motion;
 use crate::ui::Cx;
 use crate::ui::icons::Icon;
 use crate::ui::status_bar::plural;
@@ -20,15 +21,16 @@ use std::path::{Path, PathBuf};
 
 const MARGIN: f32 = 16.0;
 
-pub fn show(ui: &mut Ui, cx: &mut Cx, tab: &TabState, mode: SidePaneMode) {
+/// `amount` is how much of the pane is there already, from 0 to 1.
+pub fn show(ui: &mut Ui, cx: &mut Cx, tab: &TabState, mode: SidePaneMode, amount: f32) {
     let area = ui.max_rect();
     ui.painter()
         .rect_filled(area, CornerRadius::ZERO, cx.colors.content_bg);
-    match mode {
+    motion::settle(ui, amount, vec2(16.0, 0.0), |ui| match mode {
         SidePaneMode::None => {}
         SidePaneMode::Details => show_details(ui, cx, tab),
         SidePaneMode::Preview => show_preview(ui, cx, tab),
-    }
+    });
 }
 
 fn show_details(ui: &mut Ui, cx: &mut Cx, tab: &TabState) {
@@ -235,13 +237,7 @@ fn pane_button(ui: &mut Ui, cx: &Cx, icon: Icon, label: &str) -> bool {
     );
     let response = interact(ui, rect, ("pane-button", label), Sense::click());
     describe(&response, Role::Button, true, label);
-    let fill = if response.is_pointer_button_down_on() {
-        colors.pressed
-    } else if response.hovered() {
-        colors.input_hover_bg
-    } else {
-        colors.input_bg
-    };
+    let fill = colors.fill(&response, colors.input_bg, colors.input_hover_bg);
     ui.painter().rect(
         rect,
         CONTROL_RADIUS,
@@ -252,7 +248,7 @@ fn pane_button(ui: &mut Ui, cx: &Cx, icon: Icon, label: &str) -> bool {
     let width = text_width(ui.painter(), label, regular(TEXT));
     let left = rect.center().x - (width + 24.0) / 2.0;
     let icon_rect = Rect::from_min_size(pos2(left, rect.center().y - 8.0), vec2(16.0, 16.0));
-    icon.paint(ui.painter(), icon_rect, 14.0, colors, true);
+    icon.paint(ui.painter(), icon_rect, 16.0, colors, true);
     ui.painter().text(
         pos2(left + 24.0, rect.center().y),
         Align2::LEFT_CENTER,

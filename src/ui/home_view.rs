@@ -6,6 +6,7 @@ use crate::filesystem::drives::DriveInfo;
 use crate::filesystem::navigation::folder_display_name;
 use crate::theme::fonts::{regular, semibold};
 use crate::theme::metrics::TEXT;
+use crate::theme::motion;
 use crate::ui::Cx;
 use crate::ui::details_view::paint_highlight;
 use crate::ui::file_view::{ItemState, MARGIN};
@@ -173,7 +174,7 @@ pub fn group_header(ui: &mut Ui, cx: &Cx, title: &str, collapsed: bool) -> bool 
         ui.painter(),
         pos2(rect.left() + 12.0, rect.center().y),
         9.0,
-        !collapsed,
+        motion::openness(ui.ctx(), response.id, !collapsed),
         colors.text_secondary,
     );
     let area = Rect::from_min_max(pos2(rect.left() + 26.0, rect.top()), rect.max);
@@ -213,7 +214,7 @@ fn place(
     describe_selected(&response, Role::ListItem, selected, name);
     let state = ItemState {
         selected,
-        hovered: response.hovered(),
+        hover: motion::hover(ui.ctx(), response.id, response.hovered()),
         focused: selected && cx.show_focus,
         drop_target: is_dir && cx.is_drop_target(path),
         ..Default::default()

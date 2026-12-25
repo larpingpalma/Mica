@@ -53,6 +53,8 @@ pub struct UiState {
     pub focus_rect: Option<egui::Rect>,
     pub context_menu: Option<context_menu::ContextMenu>,
     pub marquee: Option<file_view::Marquee>,
+    /// What the main area shows, and since when.
+    pub shown: Option<(file_view::Shown, Option<f64>)>,
     /// A click on the name of a selected item starts renaming, unless a second click follows.
     pub rename_click: Option<(PathBuf, Instant)>,
     /// The mouse went down on an item that was the only one selected.

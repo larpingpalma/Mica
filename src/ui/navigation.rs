@@ -5,6 +5,7 @@ use crate::app::state::{HistoryEntry, TabState};
 use crate::filesystem::navigation::{folder_display_name, parent_directory};
 use crate::theme::fonts::regular;
 use crate::theme::metrics::{CONTROL_RADIUS, TEXT_ADDRESS};
+use crate::theme::motion;
 use crate::ui::Cx;
 use crate::ui::address_bar;
 use crate::ui::icons::Icon;
@@ -125,14 +126,13 @@ fn history_menu(response: &egui::Response, cx: &mut Cx, history: &[HistoryEntry]
 }
 
 /// The field behind the address or the search text.
-pub fn paint_field(ui: &Ui, rect: Rect, focused: bool, hovered: bool, cx: &Cx) {
+pub fn paint_field(ui: &Ui, rect: Rect, label: &str, focused: bool, hovered: bool, cx: &Cx) {
     let colors = &cx.colors;
     let fill = if focused {
         colors.input_focus_bg
-    } else if hovered {
-        colors.input_hover_bg
     } else {
-        colors.input_bg
+        let hover = motion::hover(ui.ctx(), ui.scope_id().with(label), hovered);
+        motion::mix(colors.input_bg, colors.input_hover_bg, hover)
     };
     ui.painter().rect(
         rect,
@@ -155,7 +155,7 @@ fn show_search(ui: &mut Ui, cx: &mut Cx, tab: &mut TabState, rect: Rect) {
     let id = ui.scope_id().with(("search", tab.id));
     let has_focus = ui.memory(|m| m.has_focus(id));
     let hovered = ui.rect_contains_pointer(rect);
-    paint_field(ui, rect, has_focus, hovered, cx);
+    paint_field(ui, rect, "search-field", has_focus, hovered, cx);
 
     let icon_rect = Rect::from_min_max(pos2(rect.right() - 35.0, rect.top()), rect.max);
     let mut text_right = icon_rect.left();

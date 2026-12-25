@@ -97,7 +97,7 @@ fn item_image_with(name: &std::ffi::OsStr, px: u32, flags: SIIGBF) -> Option<Col
     unsafe {
         let factory: IShellItemImageFactory = shell_item(name).ok()?.cast().ok()?;
         let bitmap = factory.GetImage(size, flags).ok()?;
-        let image = bitmap_image(bitmap, true);
+        let image = bitmap_image(bitmap, false);
         let _ = DeleteObject(HGDIOBJ(bitmap.0));
         image
     }
@@ -154,7 +154,7 @@ unsafe fn icon_image(icon: HICON) -> Option<ColorImage> {
     unsafe {
         let mut info = ICONINFO::default();
         let image = GetIconInfo(icon, &mut info).ok().and_then(|()| {
-            let image = bitmap_image(info.hbmColor, false);
+            let image = bitmap_image(info.hbmColor, true);
             let _ = DeleteObject(HGDIOBJ(info.hbmColor.0));
             let _ = DeleteObject(HGDIOBJ(info.hbmMask.0));
             image
@@ -164,7 +164,15 @@ unsafe fn icon_image(icon: HICON) -> Option<ColorImage> {
     }
 }
 
-unsafe fn bitmap_image(bitmap: HBITMAP, premultiplied: bool) -> Option<ColorImage> {
+/// Whether the colours still have to be multiplied with the opacity. If they were already, none
+/// could be brighter than it. Mixing this up gives icons hard, jagged edges.
+pub fn is_straight(pixels: &[u8]) -> bool {
+    let pixels = pixels.as_chunks::<4>().0;
+    pixels.iter().any(|&[r, g, b, a]| r.max(g).max(b) > a)
+}
+
+/// Icons always have straight colours. The shell hands out both kinds without saying which.
+unsafe fn bitmap_image(bitmap: HBITMAP, is_icon: bool) -> Option<ColorImage> {
     let mut info = BITMAP::default();
     unsafe {
         let read = GetObjectW(
@@ -211,10 +219,10 @@ unsafe fn bitmap_image(bitmap: HBITMAP, premultiplied: bool) -> Option<ColorImag
                 p[3] = 255;
             }
         }
-        Some(if premultiplied {
-            ColorImage::from_rgba_premultiplied([w, h], &pixels)
-        } else {
+        Some(if is_icon || is_straight(&pixels) {
             ColorImage::from_rgba_unmultiplied([w, h], &pixels)
+        } else {
+            ColorImage::from_rgba_premultiplied([w, h], &pixels)
         })
     }
 }

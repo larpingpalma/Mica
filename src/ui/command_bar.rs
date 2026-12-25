@@ -235,7 +235,7 @@ fn labelled_button(
         paint_button_fill(ui.painter(), rect, &response, colors);
     }
     let icon_rect = Rect::from_min_size(pos2(rect.left() + 9.0, rect.top()), vec2(18.0, 32.0));
-    icon.paint(ui.painter(), icon_rect, 15.0, colors, enabled);
+    icon.paint(ui.painter(), icon_rect, 16.0, colors, enabled);
     let color = if enabled {
         colors.text
     } else {
@@ -251,7 +251,7 @@ fn labelled_button(
         } else {
             colors.text_disabled
         };
-        chevron(ui.painter(), pos2(x, text_pos.y), 8.0, true, color);
+        chevron(ui.painter(), pos2(x, text_pos.y), 8.0, 1.0, color);
     }
     response
 }

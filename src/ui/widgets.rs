@@ -1,5 +1,6 @@
 use crate::theme::ThemeColors;
 use crate::theme::metrics::CONTROL_RADIUS;
+use crate::theme::motion;
 use crate::ui::icons::Icon;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
@@ -135,18 +136,14 @@ pub fn push_button(ui: &mut Ui, label: &str, primary: bool, colors: &ThemeColors
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
     describe(&response, Role::Button, true, label);
     let (fill, text) = if primary {
-        let strength = if response.is_pointer_button_down_on() {
-            0.8
-        } else if response.hovered() {
-            0.9
-        } else {
-            1.0
-        };
+        let mut strength = 1.0 - 0.1 * motion::hover(ui.ctx(), response.id, response.hovered());
+        if response.is_pointer_button_down_on() {
+            strength = 0.8;
+        }
         (colors.accent.gamma_multiply(strength), colors.on_accent)
-    } else if response.hovered() {
-        (colors.input_hover_bg, colors.text)
     } else {
-        (colors.input_bg, colors.text)
+        let fill = colors.fill(&response, colors.input_bg, colors.input_hover_bg);
+        (fill, colors.text)
     };
     ui.painter().rect(
         rect,

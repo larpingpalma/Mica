@@ -13,8 +13,7 @@ use crate::ui::icons::Icon;
 use crate::ui::menu::{self, Item};
 use crate::ui::widgets::{describe, divider_v, interact, text_in_rect, text_width};
 use egui::{
-    Align, Color32, CursorIcon, Painter, Popup, Rect, Role, Sense, Stroke, StrokeKind, Ui, pos2,
-    vec2,
+    Align, CursorIcon, Painter, Popup, Rect, Role, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use std::path::Path;
 
@@ -322,12 +321,7 @@ pub fn paint_row(
 /// The background of an item that is selected, hovered or about to receive files.
 pub fn paint_highlight(painter: &Painter, rect: Rect, state: ItemState, cx: &Cx) {
     let colors = &cx.colors;
-    let fill = match (state.selected || state.drop_target, state.hovered) {
-        (true, true) => colors.selected_hover,
-        (true, false) => colors.selected,
-        (false, true) => colors.hover,
-        (false, false) => Color32::TRANSPARENT,
-    };
+    let fill = colors.row_fill(state.selected || state.drop_target, state.hover);
     painter.rect_filled(rect, CONTROL_RADIUS, fill);
     let border = if state.drop_target {
         Some(colors.accent)

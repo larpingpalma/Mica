@@ -1,3 +1,4 @@
+use crate::theme::motion;
 use crate::windows::dwm::BackdropMode;
 use crate::windows::registry::{system_accent, system_uses_light_theme};
 use egui::Color32;
@@ -186,12 +187,23 @@ impl ThemeColors {
 
     /// Fill for something clickable in its current state.
     pub fn button_fill(&self, response: &egui::Response) -> Color32 {
-        if response.is_pointer_button_down_on() {
-            self.pressed
-        } else if response.hovered() {
-            self.hover
+        self.fill(response, Color32::TRANSPARENT, self.hover)
+    }
+
+    /// Fill for a row that can be selected. `hover` goes from 0 to 1.
+    pub fn row_fill(&self, selected: bool, hover: f32) -> Color32 {
+        if selected {
+            motion::mix(self.selected, self.selected_hover, hover)
         } else {
-            Color32::TRANSPARENT
+            motion::mix(Color32::TRANSPARENT, self.hover, hover)
         }
+    }
+
+    /// The same for a button that also has a fill when nothing happens.
+    pub fn fill(&self, response: &egui::Response, rest: Color32, hover: Color32) -> Color32 {
+        let hovered = motion::hover(&response.ctx, response.id, response.hovered());
+        let is_down = response.is_pointer_button_down_on();
+        let pressed = motion::hover(&response.ctx, response.id.with("press"), is_down);
+        motion::mix(motion::mix(rest, hover, hovered), self.pressed, pressed)
     }
 }

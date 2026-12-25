@@ -103,19 +103,19 @@ impl<'a> Item<'a> {
             }
             if let Some(icon) = self.icon {
                 let rect = icon_rect.translate(vec2(28.0, 0.0));
-                icon.paint(painter, rect, 14.0, colors, !self.disabled);
+                icon.paint(painter, rect, 16.0, colors, !self.disabled);
                 text_left += 28.0;
             }
         } else if let Some(image) = self.image {
             menu.images.paint_source(painter, icon_rect, image);
         } else if let Some(icon) = self.icon {
-            icon.paint(painter, icon_rect, 14.0, colors, !self.disabled);
+            icon.paint(painter, icon_rect, 16.0, colors, !self.disabled);
         }
 
         let mut text_right = rect.right() - 12.0;
         if self.has_submenu {
             let center = pos2(rect.right() - 14.0, rect.center().y);
-            crate::ui::icons::chevron(painter, center, 9.0, false, colors.text_secondary);
+            crate::ui::icons::chevron(painter, center, 9.0, 0.0, colors.text_secondary);
             text_right -= 16.0;
         }
         if !self.shortcut.is_empty() {
@@ -254,7 +254,7 @@ pub fn icon_row(ui: &mut Ui, colors: &ThemeColors, icons: &[(Icon, &str, bool)])
             paint_button_fill(ui.painter(), rect, &response, colors);
         }
         let icon_rect = Rect::from_min_size(rect.min, vec2(width, 32.0));
-        icon.paint(ui.painter(), icon_rect, 15.0, colors, *enabled);
+        icon.paint(ui.painter(), icon_rect, 16.0, colors, *enabled);
         let color = if *enabled {
             colors.text
         } else {
